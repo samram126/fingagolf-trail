@@ -20,6 +20,8 @@ import numpy as np
 
 from .detector import MotionDetector
 from .render import TrailRenderer
+from .restwatch import RestWatch
+from .model import load as load_model
 from .sources import CameraSource, LiveFileSource
 from .tracker import ShotTracker
 
@@ -66,7 +68,17 @@ def run(args, on_frame=None):
     H, W = first.image.shape[:2]
     fps = src.fps
     det = MotionDetector(W, H, work_w=args.work_width)
+    det.max_blobs = args.max_blobs
     trk = ShotTracker(fps, W)
+    if not args.no_model:
+        model = load_model(args.model)
+        if model is not None:
+            det.model = model
+            det.p_min = args.p_min
+            det.p_unclean = args.p_unclean   # cluttered blobs only if clearly a ball
+            trk.p_track = args.p_track
+            trk.p_relax = args.p_relax
+            trk.fast_confirm = args.fast_confirm
     ren = TrailRenderer(W, H, display_w=args.display_width, color=args.color,
                         thickness=args.thickness, hud=not args.no_hud)
     rec = Recorder(args.record, ren.dw, ren.dh, fps) if args.record else None
@@ -77,6 +89,7 @@ def run(args, on_frame=None):
         show = cv2
 
     log = []
+    rest = None
     prev1 = prev2 = None
     frame = first
     last_seq = first.seq - 1
@@ -87,12 +100,17 @@ def run(args, on_frame=None):
         gap = frame.seq - last_seq - 1
         last_seq = frame.seq
         ready = det.push(frame.image)
+        if rest is None:
+            rest = RestWatch(det.scale, det.wh, det.ww)
+        rest.update(frame.seq, det.grey, active=trk.active is not None)
+        launches = rest.recent(frame.seq, trk.launch_window)
+        zones = [(L.x, L.y, max(6.0 * L.r, trk.launch_r) + trk.max_step) for L in launches]
         roi = trk.search_roi(frame.seq)
         cands, thr = det.detect(roi=roi, max_area_full=trk.max_area_hint(),
-                                suppress_bodies=roi is None) if ready else ([], 0)
+                                suppress_bodies=roi is None, zones=zones) if ready else ([], 0)
         if prev2 is not None and len(cands) <= 6:
             cands = [det.refine(frame.image, prev1, prev2, c) for c in cands]
-        state = trk.update(frame.seq, cands, H)
+        state = trk.update(frame.seq, cands, H, launches)
         t1 = time.perf_counter()
         segs = trk.trail()
         cur = trk.current()
@@ -165,6 +183,21 @@ def parser():
     p.add_argument("--record", help="Also save the traced video here.")
     p.add_argument("--metrics", help="Write per-frame timings and the trail as JSON.")
     p.add_argument("--max-seconds", type=float)
+    p.add_argument("--model", help="Ball classifier JSON (default: the bundled one).")
+    p.add_argument("--no-model", action="store_true",
+                   help="Use the hand-written rules instead of the learned classifier.")
+    p.add_argument("--max-blobs", type=int, default=16,
+                   help="Most motion blobs per whole-frame scan given the full ball check.")
+    p.add_argument("--fast-confirm", action="store_true",
+                   help="Confirm a classifier-backed track 2 frames sooner.")
+    p.add_argument("--p-min", type=float, default=0.5,
+                   help="Drop whole-frame candidates the classifier scores below this.")
+    p.add_argument("--p-unclean", type=float, default=0.95,
+                   help="Keep blobs touching other motion only if scored this high.")
+    p.add_argument("--p-relax", type=float, default=0.92,
+                   help="A path scored this high may be drawn near the player.")
+    p.add_argument("--p-track", type=float, default=0.9,
+                   help="Average classifier score a path needs to be drawn.")
     return p
 
 

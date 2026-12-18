@@ -9,7 +9,7 @@ def _pct(a, q):
     return round(float(np.percentile(a, q)), 1) if len(a) else None
 
 
-def summarize(res, gt=None, impact_seq=None, tol_px=None):
+def summarize(res, gt=None, impact_seq=None, tol_px=None, kinds=None):
     fr = res["frames"]
     n = len(fr)
     lat = [1000 * (f["t_rendered"] - f["t_capture"]) for f in fr]
@@ -32,25 +32,45 @@ def summarize(res, gt=None, impact_seq=None, tol_px=None):
         "events": res["events"],
     }
     if gt:
-        out.update(accuracy(res, gt, impact_seq, tol_px))
+        out.update(accuracy(res, gt, impact_seq, tol_px, kinds))
     return out
 
 
-def accuracy(res, gt, impact_seq=None, tol_px=None):
-    """gt: {seq: (x, y)} hand-checked ball positions (full-res px)."""
+def accuracy(res, gt, impact_seq=None, tol_px=None, kinds=None):
+    """gt: {seq: (x, y)} reference ball positions (full-res px).
+
+    kinds (optional): {seq: "flight" | "roll"} to report the two separately.
+    A drawn point counts as wrong if it is further than tol from the reference
+    at that frame (reference interpolated between its frames), or if it is
+    drawn more than 3 frames before or after the reference path.
+    """
     W = res["width"]
     tol = tol_px or 0.012 * W
     drawn = {}
     for seg in res["segments"]:
         for s, x, y in seg:
             drawn[s] = (x, y)
-    hit = [s for s in gt if s in drawn and
-           math.hypot(drawn[s][0] - gt[s][0], drawn[s][1] - gt[s][1]) <= tol]
-    errs = [math.hypot(drawn[s][0] - gt[s][0], drawn[s][1] - gt[s][1])
-            for s in gt if s in drawn]
-    gmin, gmax = min(gt), max(gt)
-    wrong = [s for s in drawn if (s in gt and s not in hit) or
-             (s not in gt and not (gmin - 3 <= s <= gmax + 3))]
+    gs = sorted(gt)
+    gmin, gmax = gs[0], gs[-1]
+
+    def ref(s):
+        if s in gt:
+            return gt[s]
+        for a, b in zip(gs, gs[1:]):
+            if a < s < b:
+                t = (s - a) / float(b - a)
+                return (gt[a][0] + t * (gt[b][0] - gt[a][0]),
+                        gt[a][1] + t * (gt[b][1] - gt[a][1]))
+        return None
+
+    def err(s):
+        r = ref(s)
+        return None if r is None else math.hypot(drawn[s][0] - r[0], drawn[s][1] - r[1])
+
+    hit = [s for s in gt if s in drawn and err(s) <= tol]
+    errs = [err(s) for s in drawn if ref(s) is not None]
+    wrong = [s for s in drawn if (ref(s) is not None and err(s) > tol) or
+             (ref(s) is None and not (gmin - 3 <= s <= gmax + 3))]
     by_seq = {f["seq"]: f for f in res["frames"]}
     first_draw = next((f for f in res["frames"] if f["trail_pts"] > 0), None)
     o = {
@@ -59,15 +79,22 @@ def accuracy(res, gt, impact_seq=None, tol_px=None):
         "ball_detection_rate": round(len(hit) / len(gt), 3),
         "drawn_points": len(drawn),
         "drawn_points_wrong": len(wrong),
+        "wrong_frames": sorted(wrong)[:20],
         "position_error_px": {"median": _pct(errs, 50), "max": round(max(errs), 1) if errs else None},
         "tolerance_px": round(tol, 1),
     }
+    if kinds:
+        for k in ("flight", "roll"):
+            ks = [s for s in gt if kinds.get(s) == k]
+            if ks:
+                o[f"{k}_frames"] = len(ks)
+                o[f"{k}_traced"] = sum(1 for s in ks if s in hit)
     if first_draw is not None:
-        ref = impact_seq if impact_seq is not None else gmin
+        ref0 = impact_seq if impact_seq is not None else gmin
         o["first_tracer_frame"] = first_draw["seq"]
         o["first_visible_ball_frame"] = gmin
         o["frames_from_first_visible_to_tracer"] = first_draw["seq"] - gmin
-        if ref in by_seq:
+        if ref0 in by_seq:
             o["ms_first_visible_to_tracer_on_screen"] = round(
-                1000 * (first_draw["t_rendered"] - by_seq[ref]["t_capture"]), 1)
+                1000 * (first_draw["t_rendered"] - by_seq[ref0]["t_capture"]), 1)
     return o

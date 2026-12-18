@@ -42,24 +42,46 @@ queueing up and latency can't grow.
    now, the picture changed the same way against both; where it was, the
    change has the opposite sign, so blurred ghosts drop out. No future frames,
    no whole-clip background.
-2. **Reject the player.** A slowly-fading map of where things have been moving
+2. **Score each blob with the trained ball model.** Every motion blob gets 12
+   cheap measurements (size, shape, contrast against the noise, brighter or
+   darker than what it covers, brightness, colour, clutter around it, recent
+   motion there, height in frame). A small gradient-boosted tree model
+   (`ball_model.json`, trained on 19 of your clips, run in plain NumPy in
+   under 1 ms) turns them into a ball probability. Blobs it scores below 0.5
+   are ignored; blobs touching other motion are kept only above 0.95.
+3. **Reject the player.** A slowly-fading map of where things have been moving
    marks the player's zone. A ball is only believed once it is seen clear of
    that zone, isolated, moving a good part of its own size per frame, and
    standing out from the noise. Hands, hair, a sleeve or an edge flickering
    against a wall don't pass all of these.
-3. **Predict → search → correct.** Each candidate path carries a
+4. **Predict → search → correct.** Each candidate path carries a
    constant-acceleration Kalman filter. Every frame it predicts the position,
    searches only a window around that prediction (sized from the filter's own
    uncertainty), and corrects with what it measures. A path becomes the ball
-   after 5 agreeing frames at ≥40 fps (4 at 30 fps); its earlier points are
-   drawn at that moment.
-4. **Uncertain is not drawn.** If the ball isn't found where predicted the
+   after 7 agreeing frames at ≥40 fps (6 at 30 fps) whose average ball score
+   is at least 0.9 and which pass the motion rules; its earlier points are
+   drawn at that moment. `--fast-confirm` confirms 2 frames sooner at the
+   cost of a few more wrong lines.
+5. **Uncertain is not drawn.** If the ball isn't found where predicted the
    filter coasts a few frames: the window shows `UNCERTAIN` and a "?" ring at
    the expected spot, and nothing is added to the line. If it doesn't come back
    the segment ends there. A ball that leaves the picture and comes back gets
    a new segment; the gap is never filled in.
-5. **Draw.** Only measured points are joined, lightly smoothed, redrawn each
+6. **Draw.** Only measured points are joined, lightly smoothed, redrawn each
    frame (one polyline call).
+
+## Retrain the ball model
+
+```bash
+# reference paths from approved offline trail videos
+python3 tools/gt_from_trail.py raw.mp4 raw_trail.mp4 --out gt/NNN.json
+# blobs + ball/not-ball labels per clip, then train (prints held-out scores)
+python3 tools/build_dataset.py raw.mp4 gt/NNN.json ds/NNN.npz
+python3 tools/train_model.py ds/*.npz --out fingatracer_live/ball_model.json
+```
+
+`sklearn` is only needed for training; the tracer itself needs only OpenCV
+and NumPy.
 
 ## Measure it
 

@@ -52,6 +52,7 @@ class Point:
     area: float = 0.0
     busy: float = 0.0   # recent motion around it (player zone) when measured
     strength: float = 0.0   # peak motion contrast, in units of the noise floor
+    p: float = 1.0          # ball classifier's probability for this blob
 
 
 class Track:
@@ -64,11 +65,13 @@ class Track:
         sp = math.hypot(vx, vy)
         self.P = np.diag([4, 4, 25 + sp, 25 + sp, 40 + sp, 40 + sp]).astype(float)
         self.q = q_acc
-        self.points = [Point(seq - dt, prev.x, prev.y, True, prev.area, prev.busy, prev.strength),
-                       Point(seq, c.x, c.y, True, c.area, c.busy, c.strength)]
+        self.points = [Point(seq - dt, prev.x, prev.y, True, prev.area, prev.busy, prev.strength, getattr(prev, 'p', 1.0)),
+                       Point(seq, c.x, c.y, True, c.area, c.busy, c.strength, getattr(c, 'p', 1.0))]
         self.hits = 2
         self.misses = 0
         self.last_seq = seq
+        self.anchor = None       # launch event this path left from, if any
+        self.n_unclean = int(not getattr(c, "clean", True)) + int(not getattr(prev, "clean", True))
         self.confirmed = False
         self.area = c.area
         self.innov = []
@@ -126,7 +129,8 @@ class Track:
         self.innov.append(math.hypot(*y))
         self.x = self.x + K @ y
         self.P = (np.eye(6) - K @ H) @ self.P
-        self.points.append(Point(seq, c.x, c.y, True, c.area, c.busy, c.strength))
+        self.points.append(Point(seq, c.x, c.y, True, c.area, c.busy, c.strength, getattr(c, 'p', 1.0)))
+        self.n_unclean += int(not getattr(c, "clean", True))
         self.hits += 1
         self.misses = 0
         self.area = 0.6 * self.area + 0.4 * c.area
@@ -141,8 +145,37 @@ class Track:
         return [p for p in self.points if p.measured]
 
     def looks_like_ball(self, min_travel, min_step=0.0, max_turn_deg=70.0,
-                        busy_max=0.03, clear_pts=3, min_contrast=1.8):
+                        busy_max=0.03, clear_pts=3, min_contrast=1.8, p_track=None,
+                        p_relax=0.85):
         m = self.measured()
+        anchored = self.anchor is not None
+        if p_track is not None:
+            # learned mode: the path must look like a ball to the classifier
+            # on average and in its latest frames, AND move like one (the
+            # rules below). Only a path it is very sure of may pass through
+            # the player's zone.
+            ps = [q.p for q in m]
+            if np.mean(ps) < p_track or min(ps[-2:]) < 0.5 * p_track:
+                return False
+            if np.mean(ps) >= p_relax:
+                busy_max, min_contrast = 2.0, 0.0
+            elif self.n_unclean:
+                return False
+        if anchored and p_track is not None:
+            pass
+        elif anchored:
+            # Seen leaving the spot where the ball sat: it may fly right past
+            # the player, so the "clear of the player" tests don't apply. It
+            # must still move like a ball, and away from where it sat.
+            busy_max = 2.0
+            min_contrast = 1.3
+            a = self.anchor
+            d0 = math.hypot(m[0].x - a.x, m[0].y - a.y)
+            d1 = math.hypot(m[-1].x - a.x, m[-1].y - a.y)
+            if d1 < d0 + 0.5 * min_travel:
+                return False
+        elif self.n_unclean and p_track is None:
+            return False
         if len(m) < 4:
             return False
         # a struck ball is fast when it is first seen (launch or re-entry)
@@ -229,6 +262,12 @@ class ShotTracker:
         self.reentry = max(3, int(round(reentry_s * fps)))
         self.q_acc = q_acc
         self.max_tentative = max_tentative
+        self.p_track = None      # set when a ball classifier is in use
+        self.p_relax = 0.92      # a path the classifier is this sure of may pass the player
+        self.fast_confirm = False  # with a classifier, confirm after confirm_hits
+        self.use_anchor = False  # tie tracks to rest-spot launch events
+        self.launch_window = int(round(1.2 * fps))   # club at address -> strike
+        self.launch_r = 0.05 * frame_w
         self.reset()
 
     def reset(self):
@@ -265,7 +304,18 @@ class ShotTracker:
         return max(400.0, 10.0 * self.active.area)
 
     # ------------------------------------------------------------------
-    def update(self, seq, cands, frame_h):
+    def _anchor_for(self, seq, c, launches):
+        if not self.use_anchor:
+            return None
+        for L in launches:
+            if not (-2 <= seq - L.seq <= self.launch_window):
+                continue
+            r = max(6.0 * L.r, self.launch_r)
+            if (c.x - L.x) ** 2 + (c.y - L.y) ** 2 <= r * r:
+                return L
+        return None
+
+    def update(self, seq, cands, frame_h, launches=()):
         if self.state == "DONE" and cands:
             pass  # a new shot can start; old trail kept until one confirms
         for t in self.tentative:
@@ -308,11 +358,14 @@ class ShotTracker:
             if cands and self.tentative:
                 cx = np.array([c.x for c in cands]); cy = np.array([c.y for c in cands])
                 ca = np.array([c.area for c in cands])
+                cclean = np.array([getattr(c, "clean", True) for c in cands])
                 for ti, t in enumerate(self.tentative):
                     ratio = ca / max(1.0, t.area)
                     d2 = t.gate_many(cx, cy, ca)
-                    ok = np.nonzero((d2 < 20.0) & (ratio > 0.25) & (ratio < 4.0))[0]
-                    for ci in ok:
+                    okm = (d2 < 20.0) & (ratio > 0.25) & (ratio < 4.0)
+                    if t.anchor is None and self.p_track is None:
+                        okm &= cclean
+                    for ci in np.nonzero(okm)[0]:
                         if ci not in used:
                             pairs.append((float(d2[ci]), ti, int(ci)))
             pairs.sort()
@@ -332,9 +385,19 @@ class ShotTracker:
             used |= took_c
 
             # promote the best-qualified tentative track
+            def needed(t):
+                if self.p_track is not None and self.fast_confirm:
+                    return self.confirm_hits          # the classifier vouches for it
+                if t.anchor is not None:
+                    return max(3, self.confirm_hits - 1)
+                if self.state == "WAITING":
+                    return self.confirm_hits          # re-entry of this shot
+                return self.confirm_hits + 2          # no launch seen: be strict
             ready = [t for t in self.tentative
-                     if t.hits >= self.confirm_hits and t.misses == 0
-                     and t.looks_like_ball(self.min_travel, self.min_step)]
+                     if t.hits >= needed(t) and t.misses == 0
+                     and t.looks_like_ball(self.min_travel, self.min_step,
+                                           p_track=self.p_track,
+                                           p_relax=self.p_relax)]
             if ready:
                 t = max(ready, key=lambda t: (t.hits, -np.mean(t.innov or [0])))
                 self._confirm(seq, t)
@@ -350,7 +413,13 @@ class ShotTracker:
                         if 1.0 * dt <= d <= self.max_step * dt:
                             ratio = c.area / max(1.0, s.area)
                             if 0.25 < ratio < 4.0:
-                                self.tentative.append(Track(seq, c, s, dt, self.q_acc))
+                                anc = self._anchor_for(sseq, s, launches)
+                                if anc is None and self.p_track is None and not (
+                                        getattr(c, "clean", True) and getattr(s, "clean", True)):
+                                    continue
+                                tr = Track(seq, c, s, dt, self.q_acc)
+                                tr.anchor = anc
+                                self.tentative.append(tr)
                 if len(self.tentative) > self.max_tentative:
                     self.tentative.sort(key=lambda t: (-t.hits, -t.points[-1].seq))
                     self.tentative = self.tentative[:self.max_tentative]
@@ -379,7 +448,13 @@ class ShotTracker:
         else:
             self.events.append((seq, "ball found again"))
         self.active = t
-        self.segments.append(Segment([p for p in t.points if p.measured]))
+        pts = [p for p in t.points if p.measured]
+        if t.anchor is not None and self.state != "WAITING" and pts:
+            # start the line exactly where the ball sat before it was struck
+            a = t.anchor
+            pts = [Point(pts[0].seq - 1, a.x, a.y, True, pts[0].area)] + pts
+            self.events.append((seq, "launched from rest spot"))
+        self.segments.append(Segment(pts))
         self.tentative = []
         self.seeds = []
         self.state = "TRACKING"

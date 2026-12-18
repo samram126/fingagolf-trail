@@ -16,6 +16,7 @@ Once a ball is being tracked the search is restricted to a window around where
 the tracker predicts it, instead of the whole picture.
 """
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -31,6 +32,9 @@ class Candidate:
     h: float
     strength: float   # peak motion inside the blob (grey levels)
     busy: float = 0.0 # how much the area around it has been moving lately (0-1)
+    clean: bool = True  # isolated and not inside a large moving body
+    feat: object = None # feature vector for the learned ball classifier
+    p: float = 1.0      # classifier's probability that this is the ball
 
 
 class MotionDetector:
@@ -38,6 +42,12 @@ class MotionDetector:
                  min_area_work=3, max_area_frac=4e-3, body_area_frac=1.2e-2,
                  body_margin_frac=0.03, isolation=0.06, mask=None):
         self.isolation = isolation
+        self.model = None        # learned ball classifier (model.py), optional
+        self.p_min = 0.15        # drop candidates the model is sure are not the ball
+        self.keep_all = False    # dataset collection: keep every blob
+        self.max_blobs = 16      # per-frame cap on blobs given the full appearance check
+        self.p_unclean = None    # with a model: keep cluttered blobs scoring this high
+        self.cur_bgr = None
         self.full_w, self.full_h = full_w, full_h
         # whole-number shrink factors only: INTER_AREA is ~15x faster for
         # them (0.15 ms vs 2.7 ms for 2560->1280 vs 2560->960 on one core)
@@ -73,6 +83,8 @@ class MotionDetector:
             g = cv2.resize(g, (self.ww, self.wh), interpolation=cv2.INTER_AREA)
         g = cv2.GaussianBlur(g, (3, 3), 0)
         self.hist.append(g)
+        self.grey = g
+        self.cur_bgr = bgr
         if len(self.hist) > 3:
             self.hist.pop(0)
         return len(self.hist) == 3
@@ -88,8 +100,13 @@ class MotionDetector:
         return cv2.max(up, down)
 
     # ------------------------------------------------------------------
-    def detect(self, roi=None, max_area_full=None, suppress_bodies=True):
-        """Candidates in the whole frame, or in roi=(cx, cy, r) (full-res)."""
+    def detect(self, roi=None, max_area_full=None, suppress_bodies=True, zones=()):
+        """Candidates in the whole frame, or in roi=(cx, cy, r) (full-res).
+
+        zones: [(x, y, r)] full-res circles (just after a launch) where
+        candidates that fail the clutter tests are still returned, marked
+        clean=False, because a struck ball leaves from right beside the player.
+        """
         if len(self.hist) < 3:
             return [], 0.0
         s = self.scale
@@ -122,9 +139,23 @@ class MotionDetector:
             self.act_frames = getattr(self, "act_frames", 0) + 1
         act = self.act_lag[0] if self.act_lag else self.activity
         warm = getattr(self, "act_frames", 0) >= self.act_warmup
-        n, _, st, ce = cv2.connectedComponentsWithStats(bw, connectivity=8)
+        n, lab, st, ce = cv2.connectedComponentsWithStats(bw, connectivity=8)
         area_full_scale = 1.0 / (s * s)
         max_area = self.max_area if max_area_full is None else max_area_full * s * s
+        # shape tests for every blob at once; only the survivors get the
+        # per-blob work below
+        A = st[:, cv2.CC_STAT_AREA].astype(np.float64)
+        BW = np.maximum(1, st[:, cv2.CC_STAT_WIDTH]).astype(np.float64)
+        BH = np.maximum(1, st[:, cv2.CC_STAT_HEIGHT]).astype(np.float64)
+        ok = (A >= self.min_area) & (A <= max_area) & (A / (BW * BH) >= 0.2) \
+            & (np.maximum(BW, BH) / np.minimum(BW, BH) <= 6)
+        ok[0] = False
+        keep = np.nonzero(ok)[0]
+        if len(keep) > self.max_blobs:
+            # a noisy frame (exposure change, camera knock): look only at the
+            # blobs that changed the most
+            mean = np.bincount(lab.ravel(), weights=m.ravel(), minlength=n)[keep] / A[keep]
+            keep = keep[np.argsort(-mean)[:self.max_blobs]]
 
         integ = cv2.integral(bw) if suppress_bodies else None
         bodies = []
@@ -135,14 +166,15 @@ class MotionDetector:
                     mg = self.body_margin
                     bodies.append((bx - mg, by - mg, bx + bw_ + mg, by + bh + mg))
 
+        cur = self.hist[-1]
+        cbgr = self.cur_bgr
         out = []
-        for i in range(1, n):
+        for i in keep:
             a = st[i, cv2.CC_STAT_AREA]
-            if a < self.min_area or a > max_area:
-                continue
             bx, by, bw_, bh = st[i, :4]
             fill = a / float(bw_ * bh)
-            if fill < 0.25 or max(bw_, bh) > 5 * max(1, min(bw_, bh)):
+            aspect = max(bw_, bh) / float(max(1, min(bw_, bh)))
+            if fill < 0.2 or aspect > 6:
                 continue
             cx, cy = ce[i]
             if integ is not None:
@@ -155,18 +187,64 @@ class MotionDetector:
                           + integ[ay0, ax0]) / 255.0
                 win = float((ax1 - ax0) * (ay1 - ay0))
                 other = around - a
-                if other > a and other / max(1.0, win - a) > self.isolation:
+                iso = other / max(1.0, win - a)
+                clean = not (other > a and iso > self.isolation)
+            else:
+                iso, clean = 0.0, True
+            inbody = any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in bodies)
+            if inbody:
+                clean = False
+            fx, fy = (x0 + cx + 0.5) / s - 0.5, (y0 + cy + 0.5) / s - 0.5
+            if not clean and not self.keep_all and self.p_unclean is None:
+                if not any((fx - zx) ** 2 + (fy - zy) ** 2 <= zr * zr for zx, zy, zr in zones):
                     continue
-            if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in bodies):
-                continue
             patch = m[by:by + bh, bx:bx + bw_]
             strength = float(patch.max()) / max(1.0, thr)   # x noise floor
             ax_ = min(self.activity.shape[1] - 1, int((x0 + cx) / self.act_s))
             ay_ = min(self.activity.shape[0] - 1, int((y0 + cy) / self.act_s))
             busy = float(act[ay_, ax_]) if warm else 1.0
-            out.append(Candidate((x0 + cx + 0.5) / s - 0.5, (y0 + cy + 0.5) / s - 0.5,
-                                 a * area_full_scale, bw_ / s, bh / s, strength, busy))
+            # appearance: how bright and how colourless the blob is now, and
+            # whether it got brighter (white ball) or darker than what it covers
+            gx0, gy0 = x0 + bx, y0 + by
+            inner = cur[gy0:gy0 + bh, gx0:gx0 + bw_]
+            mg = max(2, int(max(bw_, bh) * 0.6))
+            rx0, ry0 = max(0, gx0 - mg), max(0, gy0 - mg)
+            ring = cur[ry0:gy0 + bh + mg, rx0:gx0 + bw_ + mg]
+            v_in = float(inner.mean())
+            contrast = (v_in - float(ring.mean())) / 255.0
+            up = float(cv2.subtract(self.hist[-1][gy0:gy0 + bh, gx0:gx0 + bw_],
+                                    self.hist[-2][gy0:gy0 + bh, gx0:gx0 + bw_]).max())
+            down = float(cv2.subtract(self.hist[-2][gy0:gy0 + bh, gx0:gx0 + bw_],
+                                      self.hist[-1][gy0:gy0 + bh, gx0:gx0 + bw_]).max())
+            sat = 0.0
+            if cbgr is not None:
+                r_ = max(2, int(0.35 * max(bw_, bh) / s))
+                ix, iy = int(fx), int(fy)
+                crop = cbgr[max(0, iy - r_):iy + r_ + 1, max(0, ix - r_):ix + r_ + 1]
+                if crop.size:
+                    mx = crop.max(axis=2).astype(np.float32)
+                    mn = crop.min(axis=2).astype(np.float32)
+                    sat = float(np.mean((mx - mn) / np.maximum(mx, 1.0)))
+            feat = np.array([math.log(a), aspect, fill, min(strength, 30.0), busy,
+                             min(iso, 1.0), float(inbody), 1.0 if up >= down else 0.0,
+                             v_in / 255.0, sat, contrast, (y0 + cy) / float(self.wh)],
+                            np.float32)
+            out.append(Candidate(fx, fy, a * area_full_scale, bw_ / s, bh / s,
+                                 strength, busy, clean, feat))
+        if self.model is not None and out:
+            p = self.model.predict(np.stack([c.feat for c in out]))
+            for c, pi in zip(out, p):
+                c.p = float(pi)
+            if not self.keep_all:
+                pu = self.p_unclean if self.p_unclean is not None else 0.0
+                out = [c for c in out
+                       if (roi is not None or c.p >= self.p_min)
+                       and (c.clean or c.p >= pu or self._in_zones(c, zones))]
         return out, thr
+
+    @staticmethod
+    def _in_zones(c, zones):
+        return any((c.x - zx) ** 2 + (c.y - zy) ** 2 <= zr * zr for zx, zy, zr in zones)
 
     # ------------------------------------------------------------------
     def refine(self, full_cur, full_prev, full_prev2, c, r=None):
@@ -191,4 +269,4 @@ class MotionDetector:
         nx = float((m * xs).sum() / tot); ny = float((m * ys).sum() / tot)
         if abs(nx - c.x) > r or abs(ny - c.y) > r:
             return c
-        return Candidate(nx, ny, c.area, c.w, c.h, c.strength, c.busy)
+        return Candidate(nx, ny, c.area, c.w, c.h, c.strength, c.busy, c.clean, c.feat, c.p)

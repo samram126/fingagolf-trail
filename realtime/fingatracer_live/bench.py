@@ -19,24 +19,33 @@ def main():
     p.add_argument("--gt", help="Hand-checked ball positions (JSON).")
     p.add_argument("--fast", action="store_true")
     p.add_argument("--preload", action="store_true")
+    p.add_argument("--model"); p.add_argument("--no-model", action="store_true")
+    p.add_argument("--p-track")
     p.add_argument("--record")
     p.add_argument("--out", help="Write the summary JSON here.")
     p.add_argument("--work-width", type=int, default=1280)
-    a = p.parse_args()
+    a, extra = p.parse_known_args()
     argv = ["--video", a.video, "--no-display", "--work-width", str(a.work_width)]
     if a.fast:
         argv.append("--fast")
     if a.preload:
         argv.append("--preload")
+    if a.model:
+        argv += ["--model", a.model]
+    if a.no_model:
+        argv.append("--no-model")
+    if a.p_track:
+        argv += ["--p-track", a.p_track]
     if a.record:
         argv += ["--record", a.record]
-    args = app_parser().parse_args(argv)
+    args = app_parser().parse_args(argv + extra)
     res = run(args)
-    gt = None
+    gt = kinds = None
     if a.gt:
         g = json.load(open(a.gt))
         gt = {int(k): tuple(v) for k, v in g["points"].items()}
-    summ = summarize(res, gt)
+        kinds = {int(k): v for k, v in g.get("kind", {}).items()} or None
+    summ = summarize(res, gt, kinds=kinds)
     summ["trail"] = [[[s, round(x, 1), round(y, 1)] for s, x, y in seg]
                      for seg in res["segments"]]
     print(json.dumps(summ, indent=1))
