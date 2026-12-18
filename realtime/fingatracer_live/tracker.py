@@ -17,6 +17,7 @@ If it isn't found again the segment ends; the trail keeps only measured points.
 """
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -294,6 +295,7 @@ class ShotTracker:
         self.p_relax = 0.92      # a path the classifier is this sure of may pass the player
         self.slow_end = 0.0025   # lost slower than this x width per frame = shot over
         self.last_end = None
+        self.p_back = 0.3        # lowest ball score accepted when looking back
         self.p_keep = 0.2        # with a classifier: lowest score that extends a ball track
         self.slow_ok = 0.5       # <1: a sure-ball path may move this much slower
         self.fast_confirm = False  # with a classifier, confirm after confirm_hits
@@ -313,6 +315,8 @@ class ShotTracker:
         self.first_confirm_seq = None
         self.events = []
         self.history = []        # earlier shots' segments
+        self.recent = deque(maxlen=int(1.5 * self.fps))  # (seq, all blobs) for look-back
+        self.backfill = True     # on confirming, walk the path back through recent frames
 
     # ------------------------------------------------------------------
     def search_roi(self, seq=None):
@@ -511,6 +515,13 @@ class ShotTracker:
             self.events.append((seq, "ball found again"))
         self.active = t
         pts = [p for p in t.points if p.measured]
+        if self.backfill and pts:
+            back = self._look_back(pts)
+            if back:
+                pts = back + pts
+                self.events.append((seq, f"found {len(back)} earlier frames"))
+                if self.state in ("IDLE", "DONE"):
+                    self.shot_start_seq = pts[0].seq
         if t.anchor is not None and self.state != "WAITING" and pts:
             # start the line exactly where the ball sat before it was struck
             a = t.anchor
@@ -521,6 +532,48 @@ class ShotTracker:
         self.seeds = []
         self.state = "TRACKING"
         self.wait_since = None
+
+    def remember(self, seq, cands):
+        """Keep every blob of recent whole-frame scans for the look-back."""
+        self.recent.append((seq, cands))
+
+    def _look_back(self, pts):
+        """Once the ball is confirmed, follow its path backwards through the
+        last frames, where it was too close to the player or too faint to be
+        believed on its own: a smooth fit of the confirmed points says where
+        it must have been, and a blob is accepted only right there."""
+        frames = {s: c for s, c in self.recent}
+        got = list(pts)
+        back = []
+        misses = 0
+        s = got[0].seq - 1
+        while s in frames and misses < 2 and len(back) < self.recent.maxlen:
+            use = got[:6]
+            tt = np.array([q.seq for q in use], float)
+            deg = 2 if len(use) >= 5 else 1
+            px = float(np.polyval(np.polyfit(tt, [q.x for q in use], deg), s))
+            py = float(np.polyval(np.polyfit(tt, [q.y for q in use], deg), s))
+            step = math.hypot(use[1].x - use[0].x, use[1].y - use[0].y) / max(1, use[1].seq - use[0].seq)
+            diam = math.sqrt(max(1.0, use[0].area))
+            r = max(12.0, 0.5 * step, 1.5 * diam)
+            best, bd = None, r
+            for c in frames[s]:
+                if getattr(c, "p", 1.0) < self.p_back or _shadowy(c):
+                    continue
+                if not (0.25 < c.area / max(1.0, use[0].area) < 4.0):
+                    continue
+                dd = math.hypot(c.x - px, c.y - py)
+                if dd < bd:
+                    best, bd = c, dd
+            if best is None:
+                misses += 1
+            else:
+                misses = 0
+                q = _pt(s, best)
+                got.insert(0, q)
+                back.insert(0, q)
+            s -= 1
+        return back
 
     def _end_active(self, seq, why):
         # drop the coasted tail; keep only measured points

@@ -80,6 +80,8 @@ def run(args, on_frame=None):
             trk.p_relax = args.p_relax
             trk.fast_confirm = args.fast_confirm
             trk.slow_ok = args.slow_ok
+            trk.use_anchor = args.start_spot
+            trk.backfill = not args.no_look_back
     ren = TrailRenderer(W, H, display_w=args.display_width, color=args.color,
                         thickness=args.thickness, hud=not args.no_hud)
     rec = Recorder(args.record, ren.dw, ren.dh, fps) if args.record else None
@@ -111,6 +113,8 @@ def run(args, on_frame=None):
                                 suppress_bodies=roi is None, zones=zones) if ready else ([], 0)
         if prev2 is not None and len(cands) <= 6:
             cands = [det.refine(frame.image, prev1, prev2, c) for c in cands]
+        if ready and roi is None:
+            trk.remember(frame.seq, det.last_all)
         state = trk.update(frame.seq, cands, H, launches)
         t1 = time.perf_counter()
         segs = trk.trail()
@@ -193,6 +197,10 @@ def parser():
                    help="Stop after this frame of a --video clip.")
     p.add_argument("--max-blobs", type=int, default=16,
                    help="Most motion blobs per whole-frame scan given the full ball check.")
+    p.add_argument("--no-look-back", action="store_true",
+                   help="Don't walk a newly confirmed path back to where it started.")
+    p.add_argument("--start-spot", action="store_true",
+                   help="Find the ball at rest, and start the line there when it is hit.")
     p.add_argument("--slow-ok", type=float, default=0.5,
                    help="Speed rules scale for paths the classifier is sure of (<1 allows slow rolls).")
     p.add_argument("--fast-confirm", action="store_true",

@@ -45,6 +45,7 @@ class MotionDetector:
         self.model = None        # learned ball classifier (model.py), optional
         self.p_min = 0.15        # drop candidates the model is sure are not the ball
         self.keep_all = False    # dataset collection: keep every blob
+        self.last_all = []
         self.max_blobs = 16      # per-frame cap on blobs given the full appearance check
         self.p_unclean = None    # with a model: keep cluttered blobs scoring this high
         self.cur_bgr = None
@@ -235,6 +236,8 @@ class MotionDetector:
             p = self.model.predict(np.stack([c.feat for c in out]))
             for c, pi in zip(out, p):
                 c.p = float(pi)
+            if roi is None:
+                self.last_all = list(out)   # unfiltered, for the tracker's look-back
             if not self.keep_all:
                 pu = self.p_unclean if self.p_unclean is not None else 0.0
                 out = [c for c in out

@@ -4,7 +4,47 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
-## Latest: shadow filter, tested on 30 clips
+## Latest: trained on 55 shots, tested on 66
+
+36 October shots (295–314, 355–371) with their trail videos were added from
+the Mac. The ball model was retrained in 5 folds over the 19 original December
+clips plus the 36 October clips; each of those is scored by a fold that never
+saw it. The 11 newer December clips are still never trained on. The shipped
+`ball_model.json` is the one trained on all 55.
+
+| | Flight frames traced | Roll frames traced | Drawn points wrong |
+|---|---|---|---|
+| Original 19 December clips (held-out folds) | 399 / 554 (72%) | 253 / 318 (80%) | 44 / 976 (5%) |
+| 11 newer December clips (never trained on) | 233 / 376 (62%) | 131 / 221 (59%) | 24 / 540 (4%) |
+| 36 October clips (held-out folds) | 741 / 1100 (67%) | 191 / 280 (68%) | 197 / 1588 (12%) |
+| **All 66 clips** | **1373 / 2030 (68%)** | **575 / 819 (70%)** | **265 / 3104 (9%)** |
+
+Against the previous model (trained on the 19 only), the clips it never saw
+improved most: flight on the 11 newer clips went 48% → 62% and wrong points
+13% → 4%. The 19 originals lost a little (they were the old model's own
+training ground), and all 66 together went from 65% / 71% / 10% to the row above.
+
+**Where the remaining "wrong" points are.** Of the 265, only 72 (2.3% of all
+drawn points) are on frames the reference covers. 162 come *after* the
+reference path ends, 132 of them on October clips. Checked by eye on shots 298
+and 301: there the tracer keeps following the real ball as it rolls off the
+green and along or off the table, after the trail video stopped drawing. So
+most of those are likely the ball, not a false object, but they can't be
+scored automatically.
+
+**Your start-position idea.** Tested two ways:
+- *Find the ball at rest before the hit and lock on from there*
+  (`--start-spot`): made it worse (wrong points up to 10%, less roll traced)
+  because the club, hand and shadow near the tee move at the same moment.
+  Left off by default.
+- *Once the shot is confirmed, look back toward the hit* (on by default,
+  `--no-look-back` turns it off): the tracer keeps the last 1.5 s of
+  candidates and walks the confirmed path backwards, adding earlier frames
+  that fit. Small gain (flight 63% → 64% on 30 clips).
+- Every frame after the first lock is already searched in a window around
+  the Kalman prediction. Club-head tracking was not built.
+
+## Shadow filter, tested on 30 clips
 
 The 11 newer clips (shots 421, 427, 434–446, 16 shots with trails) were
 pulled from the Mac and used **only as a test set**: the shipped model never
@@ -111,6 +151,16 @@ in time are dropped, never queued.
   second and then follows it frame by frame.
 - Once the ball is found, each frame searches only a small window around the
   prediction (5–6 ms instead of ~20 ms).
+
+Re-checked with the 55-shot model on a quiet machine (nothing else running):
+
+| Shot | Frames dropped | Processed fps | Latency p50 / p95 / max | Whole-frame scan | Window search |
+|---|---|---|---|---|---|
+| 432 | 0 | 50.1 | 14 / 22 / 26 ms | 13 ms | 4 ms |
+| 429 | 0 | 49.9 | 14 / 28 / 39 ms | 16 ms | 3 ms |
+| 445 | 1 | 49.9 | 14 / 25 / 42 ms | 13 ms | 3 ms |
+
+The table above it was measured while other test runs shared the CPU.
 
 ## Limits found, and what fixes them
 

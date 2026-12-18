@@ -28,7 +28,10 @@ python3 -m fingatracer_live --video shot.mp4 --fast --no-display \
 
 Keys in the window: `q`/`Esc` quit, `r` clear the trail.
 Options: `--color`, `--thickness` (same names as the skill), `--work-width`
-(detection resolution, default 1280), `--metrics run.json`.
+(detection resolution, default 1280), `--metrics run.json`,
+`--start-frame N` / `--end-frame N` (trace part of a long clip),
+`--no-look-back` (don't add earlier frames once a shot is confirmed),
+`--start-spot` (experimental: lock onto the ball at rest; tested worse).
 
 ## How it works
 
@@ -76,9 +79,13 @@ queueing up and latency can't grow.
 # reference paths from approved offline trail videos
 python3 tools/gt_from_trail.py raw.mp4 raw_trail.mp4 --out gt/NNN.json
 # blobs + ball/not-ball labels per clip, then train (prints held-out scores)
-python3 tools/build_dataset.py raw.mp4 gt/NNN.json ds/NNN.npz
+python3 tools/build_dataset.py raw.mp4 gt/NNN.json ds/NNN.npz [lo:hi]
 python3 tools/train_model.py ds/*.npz --out fingatracer_live/ball_model.json
 ```
+
+`lo:hi` labels only that frame window (for long recordings). The shipped
+model is trained on 55 shots (19 December + 36 October). `tools/suite3.sh`
+and `tools/grp.py` run and total a whole test set.
 
 `sklearn` is only needed for training; the tracer itself needs only OpenCV
 and NumPy.
