@@ -46,6 +46,10 @@ class MotionDetector:
         self.p_min = 0.15        # drop candidates the model is sure are not the ball
         self.keep_all = False    # dataset collection: keep every blob
         self.last_all = []
+        self.max_aspect = 6.0    # longest/shortest side of a blob (a fast ball is a streak)
+        self.buf = None          # deque of recent frames for searching the past
+        self.bgr_k = 1.0         # cur_bgr pixels per full-res pixel
+        self.p_hint = 0.2        # near a forming track: keep blobs scored this high
         self.max_blobs = 16      # per-frame cap on blobs given the full appearance check
         self.p_unclean = None    # with a model: keep cluttered blobs scoring this high
         self.cur_bgr = None
@@ -77,7 +81,7 @@ class MotionDetector:
                                      interpolation=cv2.INTER_NEAREST) > 0
 
     # ------------------------------------------------------------------
-    def push(self, bgr):
+    def push(self, bgr, seq=None):
         """Downscale and remember the frame. Returns True once 3 frames exist."""
         g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)          # 0.5 ms at 1440p
         if self.scale != 1.0:                               # area keeps tiny balls
@@ -88,7 +92,41 @@ class MotionDetector:
         self.cur_bgr = bgr
         if len(self.hist) > 3:
             self.hist.pop(0)
+        if self.buf is not None and seq is not None:
+            # the last second or so, at working size, so a newly confirmed
+            # ball can be followed backwards to where it was hit
+            small = bgr if self.scale == 1.0 else cv2.resize(
+                bgr, (self.ww, self.wh), interpolation=cv2.INTER_AREA)
+            act = self.act_lag[0] if self.act_lag else self.activity
+            self.buf.append((seq, g, small, act.copy()))
         return len(self.hist) == 3
+
+    def detect_past(self, seq, roi):
+        """Candidates in roi of an earlier, buffered frame (None if it's gone).
+
+        Same motion test as live, but only in a small window and with no cap
+        on the number of blobs or clutter suppression: the caller already
+        knows where the ball must have been."""
+        if not self.buf:
+            return None
+        frames = {q[0]: q for q in self.buf}
+        if seq not in frames:
+            return None
+        idx = [q[0] for q in self.buf].index(seq)
+        if idx < 2:
+            return None
+        trip = [self.buf[idx - 2], self.buf[idx - 1], self.buf[idx]]
+        saved = (self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all)
+        self.hist = [q[1] for q in trip]
+        self.cur_bgr = trip[2][2]
+        self.bgr_k = self.scale
+        self.act_lag = [trip[2][3]]
+        self.keep_all = True
+        try:
+            out, _ = self.detect(roi=roi, suppress_bodies=False)
+        finally:
+            self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all = saved
+        return out
 
     def _motion(self, x0, y0, x1, y1):
         f2, f1, f0 = (h[y0:y1, x0:x1] for h in self.hist)
@@ -101,7 +139,7 @@ class MotionDetector:
         return cv2.max(up, down)
 
     # ------------------------------------------------------------------
-    def detect(self, roi=None, max_area_full=None, suppress_bodies=True, zones=()):
+    def detect(self, roi=None, max_area_full=None, suppress_bodies=True, zones=(), hints=()):
         """Candidates in the whole frame, or in roi=(cx, cy, r) (full-res).
 
         zones: [(x, y, r)] full-res circles (just after a launch) where
@@ -113,6 +151,11 @@ class MotionDetector:
         s = self.scale
         if roi is None:
             x0, y0, x1, y1 = 0, 0, self.ww, self.wh
+        elif len(roi) == 4:                  # (x0, y0, x1, y1) rectangle, full-res
+            x0 = int(max(0, roi[0] * s)); y0 = int(max(0, roi[1] * s))
+            x1 = int(min(self.ww, roi[2] * s)); y1 = int(min(self.wh, roi[3] * s))
+            if x1 - x0 < 4 or y1 - y0 < 4:
+                return [], 0.0
         else:
             cx, cy, r = roi
             x0 = int(max(0, (cx - r) * s)); y0 = int(max(0, (cy - r) * s))
@@ -149,14 +192,24 @@ class MotionDetector:
         BW = np.maximum(1, st[:, cv2.CC_STAT_WIDTH]).astype(np.float64)
         BH = np.maximum(1, st[:, cv2.CC_STAT_HEIGHT]).astype(np.float64)
         ok = (A >= self.min_area) & (A <= max_area) & (A / (BW * BH) >= 0.2) \
-            & (np.maximum(BW, BH) / np.minimum(BW, BH) <= 6)
+            & (np.maximum(BW, BH) / np.minimum(BW, BH) <= self.max_aspect)
         ok[0] = False
         keep = np.nonzero(ok)[0]
+        near = np.zeros(n, bool)
+        if len(hints) and len(keep):
+            # blobs where a forming ball track expects its next position
+            hx = np.array([h[0] for h in hints]) * s - x0
+            hy = np.array([h[1] for h in hints]) * s - y0
+            hr = np.array([h[2] for h in hints]) * s
+            kx, ky = ce[keep, 0], ce[keep, 1]
+            dd = (kx[:, None] - hx[None, :]) ** 2 + (ky[:, None] - hy[None, :]) ** 2
+            near[keep[(dd <= (hr * hr)[None, :]).any(axis=1)]] = True
         if len(keep) > self.max_blobs:
             # a noisy frame (exposure change, camera knock): look only at the
-            # blobs that changed the most
+            # blobs that changed the most, plus any a forming track expects
             mean = np.bincount(lab.ravel(), weights=m.ravel(), minlength=n)[keep] / A[keep]
-            keep = keep[np.argsort(-mean)[:self.max_blobs]]
+            top = keep[np.argsort(-mean)[:self.max_blobs]]
+            keep = np.union1d(top, keep[near[keep]])
 
         integ = cv2.integral(bw) if suppress_bodies else None
         bodies = []
@@ -175,7 +228,7 @@ class MotionDetector:
             bx, by, bw_, bh = st[i, :4]
             fill = a / float(bw_ * bh)
             aspect = max(bw_, bh) / float(max(1, min(bw_, bh)))
-            if fill < 0.2 or aspect > 6:
+            if fill < 0.2 or aspect > self.max_aspect:
                 continue
             cx, cy = ce[i]
             if integ is not None:
@@ -196,7 +249,7 @@ class MotionDetector:
             if inbody:
                 clean = False
             fx, fy = (x0 + cx + 0.5) / s - 0.5, (y0 + cy + 0.5) / s - 0.5
-            if not clean and not self.keep_all and self.p_unclean is None:
+            if not clean and not self.keep_all and self.p_unclean is None and not near[i]:
                 if not any((fx - zx) ** 2 + (fy - zy) ** 2 <= zr * zr for zx, zy, zr in zones):
                     continue
             patch = m[by:by + bh, bx:bx + bw_]
@@ -219,8 +272,9 @@ class MotionDetector:
                                       self.hist[-1][gy0:gy0 + bh, gx0:gx0 + bw_]).max())
             sat = 0.0
             if cbgr is not None:
-                r_ = max(2, int(0.35 * max(bw_, bh) / s))
-                ix, iy = int(fx), int(fy)
+                k_ = self.bgr_k
+                r_ = max(2, int(0.35 * max(bw_, bh) / s * k_))
+                ix, iy = int(fx * k_), int(fy * k_)
                 crop = cbgr[max(0, iy - r_):iy + r_ + 1, max(0, ix - r_):ix + r_ + 1]
                 if crop.size:
                     mx = crop.max(axis=2).astype(np.float32)
@@ -230,8 +284,10 @@ class MotionDetector:
                              min(iso, 1.0), float(inbody), 1.0 if up >= down else 0.0,
                              v_in / 255.0, sat, contrast, (y0 + cy) / float(self.wh)],
                             np.float32)
-            out.append(Candidate(fx, fy, a * area_full_scale, bw_ / s, bh / s,
-                                 strength, busy, clean, feat))
+            cand = Candidate(fx, fy, a * area_full_scale, bw_ / s, bh / s,
+                             strength, busy, clean, feat)
+            cand.hint = bool(near[i])
+            out.append(cand)
         if self.model is not None and out:
             p = self.model.predict(np.stack([c.feat for c in out]))
             for c, pi in zip(out, p):
@@ -241,8 +297,9 @@ class MotionDetector:
             if not self.keep_all:
                 pu = self.p_unclean if self.p_unclean is not None else 0.0
                 out = [c for c in out
-                       if (roi is not None or c.p >= self.p_min)
-                       and (c.clean or c.p >= pu or self._in_zones(c, zones))]
+                       if (roi is not None or c.p >= self.p_min
+                           or (c.hint and c.p >= self.p_hint))
+                       and (c.clean or c.p >= pu or c.hint or self._in_zones(c, zones))]
         return out, thr
 
     @staticmethod
@@ -272,4 +329,6 @@ class MotionDetector:
         nx = float((m * xs).sum() / tot); ny = float((m * ys).sum() / tot)
         if abs(nx - c.x) > r or abs(ny - c.y) > r:
             return c
-        return Candidate(nx, ny, c.area, c.w, c.h, c.strength, c.busy, c.clean, c.feat, c.p)
+        out = Candidate(nx, ny, c.area, c.w, c.h, c.strength, c.busy, c.clean, c.feat, c.p)
+        out.hint = getattr(c, "hint", False)
+        return out

@@ -29,9 +29,15 @@ python3 -m fingatracer_live --video shot.mp4 --fast --no-display \
 Keys in the window: `q`/`Esc` quit, `r` clear the trail.
 Options: `--color`, `--thickness` (same names as the skill), `--work-width`
 (detection resolution, default 1280), `--metrics run.json`,
-`--start-frame N` / `--end-frame N` (trace part of a long clip),
-`--no-look-back` (don't add earlier frames once a shot is confirmed),
-`--start-spot` (experimental: lock onto the ball at rest; tested worse).
+`--start-frame N` / `--end-frame N` (trace part of a long clip).
+
+On by default, each with a `--no-...` switch: `--buffer-look-back` (keep the
+last 1.5 s of frames and re-search them once the ball is believed),
+`--find-launch` (a shot first seen coming down from above: find the way up),
+`--back-polar` (refuse the ball's shadow when looking back), `--bounce`
+(re-find a bounced ball near where it was last seen). Tested and left off:
+`--reentry`, `--window`, `--shape-window`, `--hints`, `--strict-slow`,
+`--start-spot`. See `RESULTS.md` for what each did.
 
 ## How it works
 

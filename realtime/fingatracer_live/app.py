@@ -82,6 +82,24 @@ def run(args, on_frame=None):
             trk.slow_ok = args.slow_ok
             trk.use_anchor = args.start_spot
             trk.backfill = not args.no_look_back
+            trk.window = args.window
+            trk.use_hints = args.hints
+            det.p_hint = args.p_hint
+            trk.back_misses = args.back_misses
+            trk.exit_hits = args.exit_hits
+            trk.shape_window = args.shape_window
+            trk.find_launch = args.find_launch
+            trk.bounce = args.bounce
+            trk.predict_reentry = args.reentry
+            trk.strict_slow = args.strict_slow
+            trk.back_area = (1.0 / args.back_area, args.back_area)
+            trk.launch_half = args.launch_half
+            trk.p_back = args.p_back
+            trk.back_polar = args.back_polar
+            if args.buffer_look_back and trk.backfill:
+                from collections import deque
+                det.buf = deque(maxlen=trk.recent.maxlen + 3)
+                trk.look = det.detect_past
     ren = TrailRenderer(W, H, display_w=args.display_width, color=args.color,
                         thickness=args.thickness, hud=not args.no_hud)
     rec = Recorder(args.record, ren.dw, ren.dh, fps) if args.record else None
@@ -102,7 +120,7 @@ def run(args, on_frame=None):
         t0 = time.perf_counter()
         gap = frame.seq - last_seq - 1
         last_seq = frame.seq
-        ready = det.push(frame.image)
+        ready = det.push(frame.image, frame.seq)
         if rest is None:
             rest = RestWatch(det.scale, det.wh, det.ww)
         rest.update(frame.seq, det.grey, active=trk.active is not None)
@@ -110,7 +128,9 @@ def run(args, on_frame=None):
         zones = [(L.x, L.y, max(6.0 * L.r, trk.launch_r) + trk.max_step) for L in launches]
         roi = trk.search_roi(frame.seq)
         cands, thr = det.detect(roi=roi, max_area_full=trk.max_area_hint(),
-                                suppress_bodies=roi is None, zones=zones) if ready else ([], 0)
+                                suppress_bodies=roi is None, zones=zones,
+                                hints=(trk.hints(frame.seq) + trk.reentry_zone(frame.seq))
+                                if roi is None else ()) if ready else ([], 0)
         if prev2 is not None and len(cands) <= 6:
             cands = [det.refine(frame.image, prev1, prev2, c) for c in cands]
         if ready and roi is None:
@@ -199,6 +219,44 @@ def parser():
                    help="Most motion blobs per whole-frame scan given the full ball check.")
     p.add_argument("--no-look-back", action="store_true",
                    help="Don't walk a newly confirmed path back to where it started.")
+    p.add_argument("--window", type=int, default=0,
+                   help="Confirm a forming track on its latest N points (0 = all).")
+    p.add_argument("--hints", action="store_true",
+                   help="Never let the blob cap drop a blob a forming track expects.")
+    p.add_argument("--p-hint", type=float, default=0.2,
+                   help="Blobs where a forming track expects the ball are kept if scored this high.")
+    p.add_argument("--buffer-look-back", dest="buffer_look_back", action="store_true", default=True,
+                   help="Look back by re-searching the last 1.5 s of buffered frames (default on).")
+    p.add_argument("--no-buffer-look-back", dest="buffer_look_back", action="store_false",
+                   help="Look back only through blobs already found (uses less memory).")
+    p.add_argument("--back-area", type=float, default=6.0,
+                   help="Look-back accepts blobs up to this many times bigger/smaller than the path's typical size.")
+    p.add_argument("--back-polar", dest="back_polar", action="store_true", default=True,
+                   help="Look-back rejects the ball's shadow (darkens the spot, darker than around it) (default on).")
+    p.add_argument("--no-back-polar", dest="back_polar", action="store_false",
+                   help="Don't apply the shadow check when looking back.")
+    p.add_argument("--p-back", type=float, default=0.3,
+                   help="Lowest ball score the look-back accepts.")
+    p.add_argument("--launch-half", type=float, default=0.3,
+                   help="Launch search: x range (fraction of width) either side of where the ball came back in.")
+    p.add_argument("--strict-slow", action="store_true",
+                   help="Never believe a slow path in the player's zone (a hand placing the ball).")
+    p.add_argument("--reentry", action="store_true",
+                   help="Predict where a ball that left over the top comes back, and look there first.")
+    p.add_argument("--bounce", dest="bounce", action="store_true", default=True,
+                   help="After a miss, look near the last spot for a ball that bounced (default on).")
+    p.add_argument("--no-bounce", dest="bounce", action="store_false",
+                   help="Don't look for bounces.")
+    p.add_argument("--find-launch", dest="find_launch", action="store_true", default=True,
+                   help="When a shot is first seen coming down from above, look back for the way up (default on).")
+    p.add_argument("--no-find-launch", dest="find_launch", action="store_false",
+                   help="Don't search for the way up.")
+    p.add_argument("--shape-window", type=int, default=0,
+                   help="Judge misses and smoothness of a forming track on its latest N points.")
+    p.add_argument("--exit-hits", type=int, default=5,
+                   help="Draw a forming track that flies out of the picture after this many points (0 = off).")
+    p.add_argument("--back-misses", type=int, default=3,
+                   help="Look-back stops after this many frames in a row without the ball.")
     p.add_argument("--start-spot", action="store_true",
                    help="Find the ball at rest, and start the line there when it is hit.")
     p.add_argument("--slow-ok", type=float, default=0.5,

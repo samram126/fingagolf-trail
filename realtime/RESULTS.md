@@ -4,7 +4,71 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
-## Latest: trained on 55 shots, tested on 66
+## Latest: the whole shot, start to finish (66 clips)
+
+Same model (trained on 55 shots), same 66 test clips, each scored by a model
+that never saw it. What changed is how the tracker uses the frames around the
+ball, aimed at the stretches it used to miss: the start, bounces, and shots
+that fly out of the picture.
+
+| | Before (previous PR update) | Now |
+|---|---|---|
+| Flight frames traced | 1373 / 2030 (68%) | **1517 / 2030 (75%)** |
+| Roll frames traced | 575 / 819 (70%) | **669 / 819 (82%)** |
+| Drawn points wrong, all | 265 / 3104 (8.5%) | 298 / 3505 (8.5%) |
+| Drawn points wrong on frames the reference covers | 84 (2.7%) | **74 (2.1%)** |
+| Reference frames missed at the start of a shot | 313 | **204** |
+| ... in the middle | 212 | 176 |
+| ... at the end | 198 | **104** |
+| ... whole shot never found (6 clips) | 178 | 178 |
+
+By group:
+
+| | Flight | Roll | Wrong |
+|---|---|---|---|
+| Original 19 December clips | 449 / 554 (81%) | 265 / 318 (83%) | 64 / 1076 (6%) |
+| 11 newer December clips (never trained on) | 267 / 376 (71%) | 168 / 221 (76%) | 37 / 656 (6%) |
+| 36 October clips | 801 / 1100 (73%) | 236 / 280 (84%) | 197 / 1773 (11%) |
+
+Most of the "wrong" points that remain come after the reference path ends
+(200 of 298); on the clips checked by eye these are the ball rolling on or off
+the table after the trail video stopped drawing, with a few on the player.
+
+**What made the difference** (each was tested alone on all 66 clips and kept
+only if it helped):
+
+1. **The way up, when the ball flies out the top.** On about 10 clips the ball
+   was hit up out of the picture before the line could be believed, so only
+   the way down was drawn. Now, when a shot is first seen coming down from
+   above, the tracker searches the last 1.5 s of buffered frames along the
+   top edge for the ball going up and follows that back to the hit
+   (`--no-find-launch` turns it off).
+2. **Looking back through buffered frames.** The last 1.5 s of frames are
+   kept (small copies, ~200 MB). Once the ball is believed, the tracker
+   re-searches each earlier frame right where the path says the ball was,
+   with no cap on how many moving things are in the picture, so the start
+   near the player is filled in (`--no-buffer-look-back`).
+3. **The ball's shadow.** Looking back from the roll sometimes followed the
+   ball's shadow sliding in to meet it at the landing spot. Blobs that darken
+   the spot (the ball brightens it) are now refused there.
+4. **Bounces.** When a falling ball isn't where its old path pointed, a sure
+   ball close to where it was last seen, no faster than before, is taken as
+   the bounce, and the motion model restarts from it (`--no-bounce`).
+5. **Leaving the picture.** A ball last seen at the edge and heading out ends
+   its line at once, instead of the widening search grabbing something else.
+
+**Tried and left off** (made things worse or changed nothing): predicting
+where the ball comes back in over the top edge (`--reentry`; the look-back
+already fills that in), judging a forming path only on its latest frames
+(`--window`, `--shape-window`), keeping blobs where a forming path expects the
+ball (`--hints`), refusing slow paths near the player (`--strict-slow`), and
+locking onto the resting ball before the hit (`--start-spot`).
+
+Still missed: six shots are never found at all (306, 313, 359, 368, 371, 442),
+mostly a ball moving with the player's hand before it is clear; a very fast
+first stretch can blur into a streak the detector doesn't see (310).
+
+## Trained on 55 shots, tested on 66
 
 36 October shots (295–314, 355–371) with their trail videos were added from
 the Mac. The ball model was retrained in 5 folds over the 19 original December
@@ -161,6 +225,20 @@ Re-checked with the 55-shot model on a quiet machine (nothing else running):
 | 445 | 1 | 49.9 | 14 / 25 / 42 ms | 13 ms | 3 ms |
 
 The table above it was measured while other test runs shared the CPU.
+
+With everything above turned on (buffered look-back, launch search, bounces),
+on a quiet machine:
+
+| Shot | Frames dropped | Processed fps | Latency p50 / p95 / max |
+|---|---|---|---|
+| 432 | 0 / 282 | 50.1 | 14 / 22 / 27 ms |
+| 429 | 3 / 314 | 49.5 | 16 / 33 / 41 ms |
+| 445 | 6 / 237 | 49.4 | 15 / 25 / 97 ms |
+| 425 | 7 / 203 | 48.1 | 10 / 34 / 89 ms |
+
+The one slow frame per shot (89–100 ms) is the moment the shot is confirmed
+and the tracker searches back through the buffered frames; every other frame
+stays under ~40 ms.
 
 ## Limits found, and what fixes them
 
