@@ -16,41 +16,51 @@ after the stretch the reference covers (they are the ball, but unscored).
 | | Flight frames traced | Roll frames traced | Drawn points wrong |
 |---|---|---|---|
 | Motion rules only (first version) | 232 / 540 (43%) | 134 / 318 (42%) | 165 / 721 (23%) |
-| **Rules + trained ball model (now)** | **344 / 554 (62%)** | **213 / 318 (67%)** | **70 / 850 (8%)** |
-| same, `--fast-confirm` | 359 / 554 (65%) | 217 / 318 (68%) | 105 / 920 (11%) |
+| Rules + trained ball model (first PR) | 344 / 554 (62%) | 213 / 318 (67%) | 70 / 850 (8%) |
+| **+ slow-ball, hand-off and shot-end fixes (now)** | **397 / 554 (72%)** | **273 / 318 (86%)** | **87 / 1045 (8%)** |
 
 Per clip (current default):
 
 | Shot | Flight | Roll | Drawn | Wrong |
 |---|---|---|---|---|
-| 415 | 23/39 | 29/29 | 82 | 19 |
-| 416 | 0/11 | 0/12 | 0 | 0 |
-| 417 | 29/33 | 11/11 | 68 | 1 |
-| 418 | 4/23 | 18/27 | 66 | 29 |
-| 420 | 13/40 | 3/6 | 34 | 0 |
-| 422 | 21/46 | 1/16 | 22 | 0 |
-| 423 | 12/16 | 21/25 | 55 | 4 |
-| 424 | 24/30 | 4/4 | 91 | 7 |
-| 425 | 15/35 | 0/3 | 16 | 0 |
-| 426 | 10/12 | 19/20 | 33 | 0 |
-| 428 | – | 21/27 | 43 | 1 |
-| 429 | 67/69 | 32/33 | 132 | 2 |
-| 430 | 32/58 | 6/6 | 38 | 0 |
+| 415 | 34/39 | 27/29 | 75 | 3 |
+| 416 | 7/11 | 11/12 | 69 | 5 |
+| 417 | 29/33 | 11/11 | 67 | 0 |
+| 418 | 4/23 | 18/27 | 106 | 54 |
+| 420 | 13/40 | 3/6 | 38 | 0 |
+| 422 | 33/46 | 8/16 | 48 | 0 |
+| 423 | 12/16 | 21/25 | 54 | 3 |
+| 424 | 24/30 | 4/4 | 56 | 9 |
+| 425 | 18/35 | 2/3 | 31 | 0 |
+| 426 | 10/12 | 19/20 | 32 | 0 |
+| 428 | – | 23/27 | 45 | 7 |
+| 429 | 67/69 | 32/33 | 128 | 4 |
+| 430 | 31/58 | 6/6 | 37 | 0 |
 | 432 | 13/14 | – | 13 | 0 |
-| 433 | 3/3 | 39/39 | 45 | 2 |
-| 435 | 37/44 | 0/6 | 40 | 1 |
-| 438 | 20/44 | 4/29 | 29 | 4 |
+| 433 | 3/3 | 39/39 | 45 | 1 |
+| 435 | 37/44 | 0/6 | 39 | 0 |
+| 438 | 35/44 | 25/29 | 85 | 1 |
 | 440 | 21/31 | 5/5 | 43 | 0 |
-| 442 | 0/6 | 0/20 | 0 | 0 |
+| 442 | 6/6 | 19/20 | 34 | 0 |
 
-Where it misses: 416 and 442 (ball never confirmed), 418 (someone walking
-through the right edge is traced; the ball arrives from the top of the frame
-and is found only on the green), and the first part of the flight in 420,
-425, 430 and 440, where the ball is small against a busy background or right
-beside the player, so the line starts late (24–39 frames in). It never fills
+Fixes in this round: a big, slow ball close to the camera (rolls, putts) is
+no longer rejected for "moving too little for its size" or for centring
+jitter when the classifier is sure of it (416 and 442 went from nothing to
+traced); a ball track can't jump to something the classifier rejects or
+that moves 4x further than the ball has been; and once the ball rolls to a
+stop the shot ends, so a hand picking it up or someone walking past isn't
+traced as part of it.
+
+Where it still misses: 418 is most of the remaining wrong points (54 of 87):
+the ball's own **shadow** on the green is traced before the ball lands, and a
+leg's shadow is later traced as a new shot. Adding brightness-change features
+to separate shadows was tried and made things worse on this data, so it was
+left out. The first part of the flight in 420, 425, 430 and 440 is still
+missed where the ball is small against a busy background or right beside
+the player, so the line starts late (24–39 frames in). It never fills
 a gap with a guessed path: a missed stretch is simply not drawn.
 
-The thresholds (0.5 / 0.95 / 0.9 / 0.92 and 16 blobs per frame) were chosen
+The thresholds (0.5 / 0.95 / 0.9 / 0.92, 16 blobs per frame, slow-ball 0.5) were chosen
 on this same 19-clip suite, so expect slightly lower numbers on new footage
 until more clips are added to training.
 
@@ -62,17 +72,17 @@ in time are dropped, never queued.
 
 | Shot | Frames processed / dropped | Processed fps | Capture → tracer latency p50 / p95 / max | Whole-frame scan | Window search |
 |---|---|---|---|---|---|
-| 432 | 263 / 19 | 46.6 | 27 / 41 / 47 ms | 18 ms | 6 ms |
-| 429 | 274 / 40 | 43.5 | 10 / 47 / 59 ms | 23 ms | 5 ms |
-| 417 | 154 / 23 | 43.3 | 24 / 49 / 60 ms | 23 ms | 5 ms |
-| 435 | 153 / 10 | 47.1 | 27 / 41 / 50 ms | 19 ms | 5 ms |
-| 420 | 207 / 34 | 42.9 | 30 / 47 / 53 ms | 22 ms | 5 ms |
-| 423 | 142 / 37 | 39.5 | 34 / 50 / 57 ms | 23 ms | – |
+| 432 | 241 / 41 | 42.6 | 31 / 45 / 67 ms | 21 ms | 6 ms |
+| 429 | 279 / 35 | 44.3 | 9 / 46 / 50 ms | 23 ms | 5 ms |
+| 417 | 154 / 23 | 43.4 | 22 / 47 / 55 ms | 23 ms | 6 ms |
+| 435 | 132 / 31 | 40.5 | 33 / 49 / 55 ms | 25 ms | 6 ms |
+| 420 | 187 / 54 | 38.6 | 36 / 50 / 63 ms | 23 ms | – |
+| 423 | 149 / 30 | 41.5 | 25 / 47 / 59 ms | 24 ms | 6 ms |
 
-- **FPS target (≥30): met.** 40–47 fps processed on 4 CPU cores; a 30 fps
-  camera would drop nothing, a 50/60 fps one drops 5–20% of frames on this
+- **FPS target (≥30): met.** 39–44 fps processed on 4 CPU cores; a 30 fps
+  camera would drop nothing, a 50/60 fps one drops 10–20% of frames on this
   machine (the tracker handles the gaps with a variable time step).
-- **Latency target (<100 ms): met.** p95 41–50 ms, worst frame 60 ms.
+- **Latency target (<100 ms): met.** p95 45–50 ms, worst frame 67 ms.
 - **Impact → first tracer:** the line appears once 7 agreeing frames are seen
   (≈140 ms at 50 fps after the ball is clear of the player; median 9 frames
   across the suite, 7 with `--fast-confirm`). Its earlier points are drawn at

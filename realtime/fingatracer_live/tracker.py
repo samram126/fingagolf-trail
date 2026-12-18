@@ -146,9 +146,10 @@ class Track:
 
     def looks_like_ball(self, min_travel, min_step=0.0, max_turn_deg=70.0,
                         busy_max=0.03, clear_pts=3, min_contrast=1.8, p_track=None,
-                        p_relax=0.85):
+                        p_relax=0.85, slow_ok=1.0):
         m = self.measured()
         anchored = self.anchor is not None
+        rate_k = 0.35
         if p_track is not None:
             # learned mode: the path must look like a ball to the classifier
             # on average and in its latest frames, AND move like one (the
@@ -159,6 +160,10 @@ class Track:
                 return False
             if np.mean(ps) >= p_relax:
                 busy_max, min_contrast = 2.0, 0.0
+                # a ball the classifier is sure of may be slow (a roll or a
+                # putt close to the camera, where it's big and moves little)
+                min_step *= slow_ok
+                rate_k = 0.35 * slow_ok
             elif self.n_unclean:
                 return False
         if anchored and p_track is not None:
@@ -190,7 +195,7 @@ class Track:
         rate = float(np.median([math.hypot(b.x - a.x, b.y - a.y) / (b.seq - a.seq)
                                 for a, b in zip(m, m[1:])]))
         diam = float(np.median([math.sqrt(max(1.0, p.area)) for p in m]))
-        if rate < 0.35 * diam:
+        if rate < rate_k * diam:
             return False
         # The ball must be seen clear of where the player has been moving.
         # A ball launches out of the player's zone and leaves it; hands, hair
@@ -223,7 +228,9 @@ class Track:
             return False
         for (ax, ay), (bx, by) in zip(steps, steps[1:]):
             la, lb = math.hypot(ax, ay), math.hypot(bx, by)
-            if la < 2 or lb < 2:
+            # steps shorter than a third of the ball are mostly centring
+            # jitter (a big, slow ball near the camera), not direction
+            if la < max(2.0, diam / 3) or lb < max(2.0, diam / 3):
                 continue
             cos = (ax * bx + ay * by) / (la * lb)
             if cos < math.cos(math.radians(max_turn_deg)):
@@ -264,6 +271,10 @@ class ShotTracker:
         self.max_tentative = max_tentative
         self.p_track = None      # set when a ball classifier is in use
         self.p_relax = 0.92      # a path the classifier is this sure of may pass the player
+        self.slow_end = 0.0025   # lost slower than this x width per frame = shot over
+        self.last_end = None
+        self.p_keep = 0.2        # with a classifier: lowest score that extends a ball track
+        self.slow_ok = 0.5       # <1: a sure-ball path may move this much slower
         self.fast_confirm = False  # with a classifier, confirm after confirm_hits
         self.use_anchor = False  # tie tracks to rest-spot launch events
         self.launch_window = int(round(1.2 * fps))   # club at address -> strike
@@ -328,10 +339,23 @@ class ShotTracker:
         if self.active is not None:
             a = self.active
             best, bd = None, 40.0
+            m = a.measured()[-4:]
+            recent = [math.hypot(q.x - p.x, q.y - p.y) / max(1, q.seq - p.seq)
+                      for p, q in zip(m, m[1:])]
+            # a ball doesn't suddenly jump several times further than it has
+            # been moving per frame (that is a hand-off to something else)
+            max_jump = max(4.0 * float(np.median(recent)), 0.04 * self.W) if recent else None
+            px, py = a.pos
             for i, c in enumerate(cands):
                 ratio = c.area / max(1.0, a.area)
                 if not (0.2 < ratio < 5.0):
                     continue
+                if self.p_track is not None and c.p < self.p_keep:
+                    continue           # the classifier says this isn't a ball
+                if max_jump is not None:
+                    gap = max(1, seq - m[-1].seq)
+                    if math.hypot(c.x - m[-1].x, c.y - m[-1].y) > max_jump * gap:
+                        continue
                 d2, _ = a.gate(c)
                 if d2 < bd:
                     best, bd = i, d2
@@ -397,7 +421,21 @@ class ShotTracker:
                      if t.hits >= needed(t) and t.misses == 0
                      and t.looks_like_ball(self.min_travel, self.min_step,
                                            p_track=self.p_track,
-                                           p_relax=self.p_relax)]
+                                           p_relax=self.p_relax,
+                                           slow_ok=self.slow_ok)]
+            if ready and self.state == "WAITING" and self.last_end and self.last_end[1] is not None:
+                why, lp, _ = self.last_end
+                def plausible(t):
+                    f = t.measured()[0]
+                    # it reappears near where it was last seen (after a
+                    # bounce or a missed stretch) ...
+                    if math.hypot(f.x - lp.x, f.y - lp.y) < 0.25 * self.W:
+                        return True
+                    # ... or comes back in over an edge after leaving
+                    e = 0.08 * self.W
+                    return why == "left the picture" and \
+                        min(f.x, self.W - f.x, f.y, frame_h - f.y) < e
+                ready = [t for t in ready if plausible(t)]
             if ready:
                 t = max(ready, key=lambda t: (t.hits, -np.mean(t.innov or [0])))
                 self._confirm(seq, t)
@@ -467,7 +505,13 @@ class ShotTracker:
         self.active = None
         self.tentative = []
         self.seeds = []
-        if why == "stopped":
+        m = [p for p in self.segments[-1].points if p.measured][-4:]
+        speed = (math.hypot(m[-1].x - m[0].x, m[-1].y - m[0].y)
+                 / max(1, m[-1].seq - m[0].seq)) if len(m) >= 2 else 0.0
+        self.last_end = (why, m[-1] if m else None, speed)
+        if why == "stopped" or (why == "lost" and speed < self.slow_end * self.W):
+            # it rolled to a stop (or nearly) and vanished: the shot is over,
+            # whatever moves next (a hand picking it up, someone walking) isn't it
             self.state = "DONE"
             self.events.append((seq, "shot finished"))
         else:

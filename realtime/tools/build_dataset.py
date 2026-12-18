@@ -50,6 +50,7 @@ def main():
         if det is None:
             det = MotionDetector(f.shape[1], f.shape[0])
             det.keep_all = True
+            det.max_blobs = 10 ** 6  # every blob, not just the strongest
             tol0 = 0.012 * f.shape[1]
         det.push(f)
         cands, _ = det.detect()

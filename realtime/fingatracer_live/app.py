@@ -79,6 +79,7 @@ def run(args, on_frame=None):
             trk.p_track = args.p_track
             trk.p_relax = args.p_relax
             trk.fast_confirm = args.fast_confirm
+            trk.slow_ok = args.slow_ok
     ren = TrailRenderer(W, H, display_w=args.display_width, color=args.color,
                         thickness=args.thickness, hud=not args.no_hud)
     rec = Recorder(args.record, ren.dw, ren.dh, fps) if args.record else None
@@ -188,6 +189,8 @@ def parser():
                    help="Use the hand-written rules instead of the learned classifier.")
     p.add_argument("--max-blobs", type=int, default=16,
                    help="Most motion blobs per whole-frame scan given the full ball check.")
+    p.add_argument("--slow-ok", type=float, default=0.5,
+                   help="Speed rules scale for paths the classifier is sure of (<1 allows slow rolls).")
     p.add_argument("--fast-confirm", action="store_true",
                    help="Confirm a classifier-backed track 2 frames sooner.")
     p.add_argument("--p-min", type=float, default=0.5,
