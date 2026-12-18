@@ -26,6 +26,9 @@ from fingatracer_live.detector import MotionDetector  # noqa: E402
 
 def main():
     clip, ref, out = sys.argv[1:4]
+    # optional "lo:hi": only label frames in this range (clips holding other,
+    # unreferenced shots)
+    lo, hi = (map(int, sys.argv[4].split(":")) if len(sys.argv) > 4 else (0, 10 ** 9))
     g = json.load(open(ref))
     gt = {int(k): v for k, v in g["points"].items()}
     gs = sorted(gt)
@@ -53,7 +56,15 @@ def main():
             det.max_blobs = 10 ** 6  # every blob, not just the strongest
             tol0 = 0.012 * f.shape[1]
         det.push(f)
+        if i > hi:
+            break
+        if i < lo - 40:
+            i += 1
+            continue
         cands, _ = det.detect()
+        if i < lo:
+            i += 1
+            continue
         r = refpos(i)
         for c in cands:
             tol = max(tol0, 0.6 * math.sqrt(c.area))

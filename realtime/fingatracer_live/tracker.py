@@ -53,6 +53,21 @@ class Point:
     busy: float = 0.0   # recent motion around it (player zone) when measured
     strength: float = 0.0   # peak motion contrast, in units of the noise floor
     p: float = 1.0          # ball classifier's probability for this blob
+    contrast: float = 0.0   # brighter (+) or darker (-) than its surroundings
+    sat: float = 0.0        # how coloured it is (0 = white/grey)
+
+
+def _shadowy(c):
+    """Darker than its surroundings and keeping the mat's colour."""
+    f = getattr(c, "feat", None)
+    return f is not None and f[10] < -0.06 and f[9] > 0.33
+
+
+def _pt(seq, c):
+    f = getattr(c, "feat", None)
+    return Point(seq, c.x, c.y, True, c.area, c.busy, c.strength, getattr(c, "p", 1.0),
+                 float(f[10]) if f is not None else 0.0,
+                 float(f[9]) if f is not None else 0.0)
 
 
 class Track:
@@ -65,8 +80,7 @@ class Track:
         sp = math.hypot(vx, vy)
         self.P = np.diag([4, 4, 25 + sp, 25 + sp, 40 + sp, 40 + sp]).astype(float)
         self.q = q_acc
-        self.points = [Point(seq - dt, prev.x, prev.y, True, prev.area, prev.busy, prev.strength, getattr(prev, 'p', 1.0)),
-                       Point(seq, c.x, c.y, True, c.area, c.busy, c.strength, getattr(c, 'p', 1.0))]
+        self.points = [_pt(seq - dt, prev), _pt(seq, c)]
         self.hits = 2
         self.misses = 0
         self.last_seq = seq
@@ -129,7 +143,7 @@ class Track:
         self.innov.append(math.hypot(*y))
         self.x = self.x + K @ y
         self.P = (np.eye(6) - K @ H) @ self.P
-        self.points.append(Point(seq, c.x, c.y, True, c.area, c.busy, c.strength, getattr(c, 'p', 1.0)))
+        self.points.append(_pt(seq, c))
         self.n_unclean += int(not getattr(c, "clean", True))
         self.hits += 1
         self.misses = 0
@@ -182,6 +196,13 @@ class Track:
         elif self.n_unclean and p_track is None:
             return False
         if len(m) < 4:
+            return False
+        # a shadow: darker than what's around it and keeping the colour of
+        # the mat or carpet under it. The ball is white, so it is lighter or
+        # colourless. (Its shadow moves just like a ball, so this is the only
+        # thing that tells them apart.)
+        if np.median([q.contrast for q in m]) < -0.06 and \
+                np.median([q.sat for q in m]) > 0.33:
             return False
         # a struck ball is fast when it is first seen (launch or re-entry)
         span = m[-1].seq - m[0].seq
@@ -352,6 +373,8 @@ class ShotTracker:
                     continue
                 if self.p_track is not None and c.p < self.p_keep:
                     continue           # the classifier says this isn't a ball
+                if _shadowy(c):
+                    continue           # a shadow, not the ball
                 if max_jump is not None:
                     gap = max(1, seq - m[-1].seq)
                     if math.hypot(c.x - m[-1].x, c.y - m[-1].y) > max_jump * gap:
@@ -383,10 +406,11 @@ class ShotTracker:
                 cx = np.array([c.x for c in cands]); cy = np.array([c.y for c in cands])
                 ca = np.array([c.area for c in cands])
                 cclean = np.array([getattr(c, "clean", True) for c in cands])
+                cshade = ~np.array([_shadowy(c) for c in cands])
                 for ti, t in enumerate(self.tentative):
                     ratio = ca / max(1.0, t.area)
                     d2 = t.gate_many(cx, cy, ca)
-                    okm = (d2 < 20.0) & (ratio > 0.25) & (ratio < 4.0)
+                    okm = (d2 < 20.0) & (ratio > 0.25) & (ratio < 4.0) & cshade
                     if t.anchor is None and self.p_track is None:
                         okm &= cclean
                     for ci in np.nonzero(okm)[0]:

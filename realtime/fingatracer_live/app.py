@@ -62,7 +62,7 @@ def run(args, on_frame=None):
                              start_frame=args.start_frame,
                              preload=getattr(args, "preload", False))
     src.start()
-    first = src.read(timeout=10.0)
+    first = src.read(timeout=120.0)
     if first is None:
         raise SystemExit("No frames from source.")
     H, W = first.image.shape[:2]
@@ -143,6 +143,8 @@ def run(args, on_frame=None):
             on_frame(frame, out, trk)
         if args.max_seconds and t3 - t_start > args.max_seconds:
             break
+        if args.end_frame and frame.seq >= args.end_frame:
+            break
         prev2, prev1 = prev1, frame.image
         frame = src.read(timeout=2.0)
     src.stop()
@@ -187,6 +189,8 @@ def parser():
     p.add_argument("--model", help="Ball classifier JSON (default: the bundled one).")
     p.add_argument("--no-model", action="store_true",
                    help="Use the hand-written rules instead of the learned classifier.")
+    p.add_argument("--end-frame", type=int, default=0,
+                   help="Stop after this frame of a --video clip.")
     p.add_argument("--max-blobs", type=int, default=16,
                    help="Most motion blobs per whole-frame scan given the full ball check.")
     p.add_argument("--slow-ok", type=float, default=0.5,

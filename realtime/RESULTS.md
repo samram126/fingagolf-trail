@@ -4,7 +4,28 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
-## Accuracy (19 clips, held-out)
+## Latest: shadow filter, tested on 30 clips
+
+The 11 newer clips (shots 421, 427, 434–446, 16 shots with trails) were
+pulled from the Mac and used **only as a test set**: the shipped model never
+saw them. They showed that most wrong lines were the tracer following the
+ball's **shadow** across the mat. A shadow is darker than what's around it
+and keeps the mat's colour; the ball is white, so lighter or colourless. Blobs
+that look like that are no longer used to start or extend a ball track.
+
+| | Flight frames traced | Roll frames traced | Drawn points wrong |
+|---|---|---|---|
+| Original 19 clips (held-out folds) | 412 / 554 (74%) | 284 / 318 (89%) | 38 / 977 (4%) |
+| 11 new clips (never trained on) | 177 / 376 (47%) | 127 / 221 (57%) | 63 / 486 (13%) |
+| **All 30 clips** | **589 / 930 (63%)** | **411 / 539 (76%)** | **101 / 1463 (7%)** |
+
+Retraining on all 30 clips was tried and made results worse (15% wrong), most
+likely because the reference paths of the two-shot clips are noisier, so the
+shipped model stays the one trained on the original 19. On the new clips the
+misses are mostly the early flight (the line starts 24–41 frames in on 427,
+437, 443, 445, 446) and shot 446, which is not traced at all.
+
+## Earlier rounds (19 clips, held-out)
 
 Reference paths: shot 432 hand-checked; the other 18 (shots 415–442) taken
 from your approved offline trail videos (`tools/gt_from_trail.py`). The ball
