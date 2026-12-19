@@ -56,7 +56,9 @@ class MotionDetector:
         self.full_w, self.full_h = full_w, full_h
         # whole-number shrink factors only: INTER_AREA is ~15x faster for
         # them (0.15 ms vs 2.7 ms for 2560->1280 vs 2560->960 on one core)
-        k = max(1, int(round(full_w / float(work_w))))
+        # sized on the long side, so a portrait (phone upright) clip gets the
+        # same pixels per ball as a landscape one
+        k = max(1, int(round(max(full_w, full_h) / float(work_w))))
         self.scale = 1.0 / k
         self.ww = full_w // k
         self.wh = full_h // k

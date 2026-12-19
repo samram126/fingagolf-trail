@@ -4,6 +4,41 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
+## 30 more shots from September (Dec 19): kept the 55-shot model
+
+30 more shots with finished trail videos were found: Sept 20 (231–247, 12
+shots) and Sept 28 (251–268, 18 shots). These were filmed with the phone
+upright (1440x2560). Their trails are the older pure red line, which ends at
+landing, so they have no separate roll part. Reference paths were recovered
+with `tools/gt_from_trail.py --red` (only red pixels count as trail, so the
+moving player is ignored). Each path was checked against the detected blobs.
+One clip (240) was 3 frames out and was shifted.
+
+**The current model already handles upright clips.** On these 30 shots, never
+trained on: 1038/1311 reference frames traced (79%). Wrong points inside the
+reference: 57. The detector now sizes its working copy on the long side, so
+an upright clip is worked at 720x1280, the same scale as a landscape one.
+Speed: 103 fps processed, p95 45 ms (preload, one clip).
+
+**Retraining with them did not clearly help, so the model was not changed.**
+Same held-out folds as before, with the 30 shots added to each training set:
+
+| 66 old clips | 55-shot model (shipped) | + 30 Sept shots |
+|---|---|---|
+| Reference frames missed | 662 | 636 |
+| Wrong points inside the reference | 74 | 94 |
+| Wrong points before the shot | 23 | 46 |
+
+| 30 Sept clips (held out) | 55-shot model | 85-shot folds |
+|---|---|---|
+| Reference frames missed | 273 | 330 |
+| Wrong points inside the reference | 57 | 45 |
+
+The bigger model traces a few more frames on the old clips, but draws more wrong
+points. Accuracy comes first, so the 55-shot model stays. A first try that also
+labelled the rolling ball after the red line ends as "not ball" made roll worse
+(October roll 84% → 67%). Labels now stop 3 frames after the reference ends.
+
 ## Latest: the whole shot, start to finish (66 clips)
 
 Same model (trained on 55 shots), same 66 test clips, each scored by a model

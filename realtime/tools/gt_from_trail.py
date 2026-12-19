@@ -36,6 +36,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("raw"); p.add_argument("trail"); p.add_argument("--out", required=True)
     p.add_argument("--hold", type=int, default=60, help="Frozen frames at the end.")
+    p.add_argument("--red", action="store_true",
+                   help="Older trails drawn in pure red: only count red pixels as trail.")
     a = p.parse_args()
     small = [cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (320, 180)).astype(np.int16)
              for f in frames(a.raw)]
@@ -70,6 +72,9 @@ def main():
         b, g, r = [t[:, :, c].astype(np.int16) for c in range(3)]
         blue = (b > 160) & (b - r > 40) & (g > 120)      # rollout #7D9BD3
         mask = (d > 60).astype(np.uint8) * 255           # trail colour varies
+        if a.red:
+            red = (r > 170) & (g < 90) & (b < 90) & (r - g > 110)
+            mask[~red] = 0
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         new = cv2.subtract(mask, cv2.dilate(prev, np.ones((5, 5), np.uint8)))
         if cv2.countNonZero(new) > 15:
