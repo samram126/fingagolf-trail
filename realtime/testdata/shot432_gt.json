@@ -1,0 +1,11 @@
+{
+ "clip": "2026-12-07 18.32.50 Fingagolf shot 432.mp4",
+ "note": "Mom's 5th shot on hole 6, hit from the far table toward and past the camera (lands off the table, out of frame left). Ball positions hand-checked frame by frame at full resolution (2560x1440, 50 fps): differencing against a median of frames 100-140, then confirmed by eye on crops. Frames 58-61 the ball is hidden by the player's arm/body; 76 it is half out of frame.",
+ "first_visible_frame": 62,
+ "points": {
+  "62": [741, 333], "63": [710, 311], "64": [670, 304], "65": [621, 290],
+  "66": [574, 274], "67": [539, 281], "68": [494, 295], "69": [425, 270],
+  "70": [369, 287], "71": [295, 322], "72": [234, 355], "73": [156, 405],
+  "74": [83, 466], "75": [40, 529]
+ }
+}
