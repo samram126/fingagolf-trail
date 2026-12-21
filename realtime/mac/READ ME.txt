@@ -1,0 +1,18 @@
+Finga Tracer Live (Mac)
+
+Start live tracer     Opens the camera and draws the trail while the ball flies.
+                      Pick Camera 0 first. Your iPhone works as a camera through
+                      Continuity Camera (iPhone near the Mac, same Apple ID); if 0 is
+                      the Mac's own camera, quit (q) and pick 1.
+                      Keys: q = quit, r = clear the trail.
+                      Every session is saved to Movies/Finga Tracer.
+Trace a video         Pick a recorded shot; it is traced and saved to Movies/Finga Tracer.
+Import new training   Pick a new ball_model.json when Claude retrains the tracer.
+Reset training        Go back to the training that came with the app.
+
+First time: double-click a launcher. If macOS says it can't be opened, right-click it,
+choose Open, then Open again. The first start sets things up (about a minute, needs
+internet). macOS will ask to let Terminal use the camera: click OK.
+
+Only points the tracer is sure about are drawn: when the ball is hidden it marks the
+shot as uncertain instead of guessing.

@@ -39,7 +39,7 @@ def _smooth(pts):
 class TrailRenderer:
     def __init__(self, full_w, full_h, display_w=1280, color="red",
                  thickness="medium", hud=True):
-        self.s = 1.0 if not display_w else min(1.0, display_w / float(full_w))
+        self.s = 1.0 if not display_w else min(1.0, display_w / float(max(full_w, full_h)))  # long side fits
         self.dw = int(round(full_w * self.s)); self.dh = int(round(full_h * self.s))
         self.color = parse_color(color)
         self.width = max(2, int(round(line_width(self.dw, None, thickness))))

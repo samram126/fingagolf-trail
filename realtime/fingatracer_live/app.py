@@ -26,12 +26,26 @@ from .sources import CameraSource, LiveFileSource
 from .tracker import ShotTracker
 
 
+def ffmpeg_exe():
+    """ffmpeg from $FFMPEG, the PATH, or the imageio-ffmpeg package."""
+    import os
+    import shutil
+    exe = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        raise SystemExit("Saving a video needs ffmpeg: pip install imageio-ffmpeg")
+
+
 class Recorder(threading.Thread):
     def __init__(self, path, w, h, fps):
         super().__init__(daemon=True)
         self.q = queue.Queue(maxsize=240)
         self.proc = subprocess.Popen(
-            ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+            [ffmpeg_exe(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
              "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "-", "-c:v", "libx264",
              "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", path],
             stdin=subprocess.PIPE)
