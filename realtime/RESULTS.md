@@ -295,3 +295,19 @@ stays under ~40 ms.
 
 Demo renders (held-out model): `shot432_live_tracer.mp4`,
 `shot429_live_tracer.mp4`.
+
+## iPhone app: C++ port check (Dec 21)
+
+The iPhone app (`realtime/ios`) runs the tracker ported to C++ (no OpenCV).
+Run with `tools/ftbench.cpp` on all 96 test clips (66 original + 30 September
+upright clips, same held-out models as the Python runs v72/v74), it drew
+**exactly the same trail points as the Python app on all 96 clips** (same
+frames, positions within 1.5 px). Feeding it padded BGRA rows, as the iPhone
+camera delivers, gave the same trail as BGR on clip 432.
+
+Speed of the C++ core on this test computer (one thread): about 18.5 ms per
+frame at 1280x720 (the size the app asks the camera for), about 36 ms at
+2560x1440. Not yet measured on a phone.
+
+The Xcode project built for iPhone with no errors or warnings in Xcode 27.3
+on Natalie's Mac (code signing off). Not yet run on a phone.
