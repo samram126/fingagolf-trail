@@ -373,6 +373,10 @@ class ShotTracker:
         self.launch_half = 0.3   # ... within this x width of where it came back in
         self.back_polar = False  # look-back: the same brighter/darker change as the ball, never darker than around it
         self.back_dark = -0.03
+        # the polarity/darkness tests above are for the ball's shadow, which is
+        # on the mat and keeps its colour; a ball against a bright ceiling can
+        # darken its spot too, so only test blobs coloured like the mat
+        self.back_polar_sat = 0.33
         self.back_area = (0.25, 4.0)  # look-back: size range vs the path's typical size
         self.frame_h = None
         self.shape_window = 0    # >0: misses and smoothness judged on the latest this-many
@@ -808,7 +812,7 @@ class ShotTracker:
                 if getattr(c, "p", 1.0) < self.p_back or _shadowy(c):
                     continue
                 f = getattr(c, "feat", None)
-                if polar is not None and f is not None and (
+                if polar is not None and f is not None and f[9] > self.back_polar_sat and (
                         (polar >= 0.5 and f[7] < 0.5) or (polar < 0.5 and f[7] >= 0.5)
                         or f[10] < self.back_dark):
                     # it darkened the spot while the ball brightens it, or it is

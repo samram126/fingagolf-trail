@@ -311,3 +311,25 @@ frame at 1280x720 (the size the app asks the camera for), about 36 ms at
 
 The Xcode project built for iPhone with no errors or warnings in Xcode 27.3
 on Natalie's Mac (code signing off). Not yet run on a phone.
+
+## First iPhone test: only the way down was traced (Dec 21)
+
+Natalie's first live test on the phone was filmed from low behind the ball,
+looking up at the ceiling. The detector found the ball in every frame of the
+way up, but the look-back threw those frames out: its shadow test ("the blob
+darkens the spot while the ball brightens it") also fires for a cream ball
+against a bright ceiling. The shadow test now only applies to blobs coloured
+like the mat (`back_polar_sat = 0.33`, same colour test as `_shadowy`).
+
+| | before | after |
+|---|---|---|
+| her phone clip: trail starts at | frame 274 (top of the flight) | frame 256 (just after the hit) |
+| 96 test clips: flight traced | 2555 / 3341 | 2570 / 3341 |
+| roll traced | 669 / 819 | 674 / 819 |
+| wrong points inside the reference | 122 | 128 |
+
+(C++ core, held-out models; the Python tracker gives the identical trail.)
+Bigger starts on 243, 265, 424; later starts on 427 and 440.
+
+Also added: the app can save a clean copy (no trail) of each recording, so
+recordings from new camera angles can be labelled and used for training.

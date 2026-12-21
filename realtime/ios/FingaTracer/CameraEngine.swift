@@ -14,6 +14,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published var message: String?
     @Published var cameraDenied = false
     @Published var colorName = "Red"
+    /// Also record the camera picture without the trail, for training.
+    @Published var saveClean = UserDefaults.standard.bool(forKey: "saveClean")
 
     let displayLayer = AVSampleBufferDisplayLayer()
 
@@ -48,6 +50,11 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var recordURL: URL?
     private var writerStarted = false
+    private var cleanOn = UserDefaults.standard.bool(forKey: "saveClean")
+    private var cleanWriter: AVAssetWriter?
+    private var cleanInput: AVAssetWriterInput?
+    private var cleanAdaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var cleanURL: URL?
 
     // MARK: - start / stop
 
@@ -156,6 +163,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         queue.async { self.lineColor = c }
     }
 
+    func setSaveClean(_ on: Bool) {
+        saveClean = on
+        UserDefaults.standard.set(on, forKey: "saveClean")
+        queue.async { self.cleanOn = on }
+    }
+
     func flash(_ text: String) {
         message = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if self.message == text { self.message = nil } }
@@ -197,6 +210,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         CVPixelBufferLockBaseAddress(pb, [])
         guard let base = CVPixelBufferGetBaseAddress(pb) else { CVPixelBufferUnlockBaseAddress(pb, []); return }
         let stride = CVPixelBufferGetBytesPerRow(pb)
+        appendClean(base: base, height: h, bytesPerRow: stride, pts: pts)
         let st = tracker!.processBGRA(base.assumingMemoryBound(to: UInt8.self), bytesPerRow: stride, frame: seq)
         TrailPainter.draw(base: base, width: w, height: h, bytesPerRow: stride,
                           segments: tracker!.segments(), state: st, tracker: tracker!, color: lineColor)
@@ -228,41 +242,89 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
 
     // MARK: - recording (queue)
 
+    /// Copies the frame, before the trail is drawn on it, into the clean recording.
+    private func appendClean(base: UnsafeMutableRawPointer, height: Int, bytesPerRow: Int, pts: CMTime) {
+        guard let ad = cleanAdaptor, let inp = cleanInput, let wr = cleanWriter else { return }
+        if !writerStarted { wr.startSession(atSourceTime: pts) }
+        guard inp.isReadyForMoreMediaData, let pool = ad.pixelBufferPool else { return }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let ob = out else { return }
+        CVPixelBufferLockBaseAddress(ob, [])
+        if let dst = CVPixelBufferGetBaseAddress(ob) {
+            let ds = CVPixelBufferGetBytesPerRow(ob)
+            let n = min(ds, bytesPerRow)
+            for y in 0..<min(height, CVPixelBufferGetHeight(ob)) {
+                memcpy(dst + y * ds, base + y * bytesPerRow, n)
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(ob, [])
+        ad.append(ob, withPresentationTime: pts)
+    }
+
+    private func makeWriter(_ url: URL, _ w: Int, _ h: Int)
+        -> (AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)? {
+        guard let wr = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
+        let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264,
+                                       AVVideoWidthKey: w, AVVideoHeightKey: h]
+        let inp = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        inp.expectsMediaDataInRealTime = true
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes:
+            [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+             kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        guard wr.canAdd(inp) else { return nil }
+        wr.add(inp)
+        guard wr.startWriting() else { return nil }
+        return (wr, inp, ad)
+    }
+
     private func beginRecording() {
         guard let tr = tracker else { return }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let url = docs.appendingPathComponent("Finga trace \(f.string(from: Date())).mp4")
-        guard let wr = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return }
-        let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264,
-                                       AVVideoWidthKey: Int(tr.width), AVVideoHeightKey: Int(tr.height)]
-        let inp = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        inp.expectsMediaDataInRealTime = true
-        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes:
-            [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        guard wr.canAdd(inp) else { return }
-        wr.add(inp)
-        guard wr.startWriting() else { return }
+        let stamp = f.string(from: Date())
+        let url = docs.appendingPathComponent("Finga trace \(stamp).mp4")
+        guard let made = makeWriter(url, Int(tr.width), Int(tr.height)) else { return }
+        let (wr, inp, ad) = made
         writer = wr; writerInput = inp; adaptor = ad; recordURL = url; writerStarted = false
+        if cleanOn {
+            let cu = docs.appendingPathComponent("Finga clean \(stamp).mp4")
+            if let c = makeWriter(cu, Int(tr.width), Int(tr.height)) {
+                cleanWriter = c.0; cleanInput = c.1; cleanAdaptor = c.2; cleanURL = cu
+            }
+        }
         DispatchQueue.main.async { self.isRecording = true }
     }
 
     private func finishRecording() {
         guard let wr = writer, let inp = writerInput, let url = recordURL else { return }
         writer = nil; writerInput = nil; adaptor = nil
+        let cw = cleanWriter, ci = cleanInput, cu = cleanURL
+        cleanWriter = nil; cleanInput = nil; cleanAdaptor = nil; cleanURL = nil
         DispatchQueue.main.async { self.isRecording = false }
-        guard writerStarted else { wr.cancelWriting(); return }
+        guard writerStarted else { wr.cancelWriting(); cw?.cancelWriting(); return }
         inp.markAsFinished()
-        wr.finishWriting {
+        let group = DispatchGroup()
+        if let cw = cw, let ci = ci {
+            ci.markAsFinished()
+            group.enter()
+            cw.finishWriting { group.leave() }
+        }
+        group.enter()
+        wr.finishWriting { group.leave() }
+        group.notify(queue: .global()) {
+            let urls = [url] + (cu.map { [$0] } ?? [])
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
                 guard status == .authorized || status == .limited else {
                     DispatchQueue.main.async { self.flash("Saved in the app's folder (Files app). Photos access is off.") }
                     return
                 }
                 PHPhotoLibrary.shared().performChanges({
-                    PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
+                    for u in urls {
+                        PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: u, options: nil)
+                    }
                 }) { ok, _ in
-                    DispatchQueue.main.async { self.flash(ok ? "Saved to Photos." : "Saved in the app's folder (Files app).") }
+                    let what = urls.count > 1 ? "Saved to Photos (with a clean copy for training)." : "Saved to Photos."
+                    DispatchQueue.main.async { self.flash(ok ? what : "Saved in the app's folder (Files app).") }
                 }
             }
         }

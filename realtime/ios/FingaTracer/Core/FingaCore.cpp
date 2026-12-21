@@ -1290,7 +1290,7 @@ std::vector<Point> ShotTracker::lookBack(const std::vector<Point>& pts) {
         if (usePolar) { double sum = 0; for (size_t i = 0; i < nu; i++) sum += got[i].up; polar = sum / nu; }
         for (const Candidate& c : cands) {
             if (c.p < pBack || shadowy(c)) continue;
-            if (usePolar && c.hasFeat && ((polar >= 0.5 && c.feat[7] < 0.5) || (polar < 0.5 && c.feat[7] >= 0.5) || c.feat[10] < backDark)) continue;
+            if (usePolar && c.hasFeat && c.feat[9] > backPolarSat && ((polar >= 0.5 && c.feat[7] < 0.5) || (polar < 0.5 && c.feat[7] >= 0.5) || c.feat[10] < backDark)) continue;
             double ratio = c.area / std::max(1.0, ref);
             if (!(backAreaLo < ratio && ratio < backAreaHi)) continue;
             double dd = std::hypot(c.x - px, c.y - py);

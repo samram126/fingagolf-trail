@@ -180,6 +180,7 @@ public:
     bool bounce = true; double pBounce = 0.9;
     bool findLaunch = true; double pLaunch = 0.5, pLaunchMean = 0.7; int launchMin = 5; double launchHalf = 0.3;
     bool backPolar = true; double backDark = -0.03; double backAreaLo = 1.0 / 6.0, backAreaHi = 6.0;
+    double backPolarSat = 0.33;  // shadow tests only on mat-coloured blobs (a ball can darken a bright ceiling)
     int backMisses = 3, exitHits = 5;
     int launchWindow; double launchR;
     bool backfill = true;

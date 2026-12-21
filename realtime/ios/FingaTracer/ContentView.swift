@@ -64,6 +64,10 @@ struct ContentView: View {
                                 } label: { Label("Use built-in training", systemImage: "arrow.uturn.backward") }
                             }
                         }
+                        Section("Recording") {
+                            Toggle("Also save a clean copy (for training)", isOn: Binding(
+                                get: { camera.saveClean }, set: { camera.setSaveClean($0) }))
+                        }
                         Section("Trail colour") {
                             ForEach(CameraEngine.colors.map { $0.0 }, id: \.self) { name in
                                 Button { camera.setColor(name) } label: {
