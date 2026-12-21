@@ -1,0 +1,289 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C580406691BA57C0CC3F049D /* FingaTracerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06742D1A8B3D7B7CF700A28F /* FingaTracerApp.swift */; };
+		CA7421BC8B53E8A7E7051509 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0823331B2D3340C312CF48 /* ContentView.swift */; };
+		6AFADDE82B2F4560F5C3FEC7 /* CameraEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08069AE81326F73F8683A917 /* CameraEngine.swift */; };
+		201950026B8DF1D4D0EFFAE0 /* ModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0064569BA94323003C84D3 /* ModelStore.swift */; };
+		6ACFE09ABDB438769DB9332F /* TrailPainter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7669C569E0CB66ED149C3E95 /* TrailPainter.swift */; };
+		6E5152B699092824D430738B /* FTTracker.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7B77FA14139F1F75B2C7DD7E /* FTTracker.mm */; };
+		FADFE3D6E43B016765C86F6A /* FingaCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B8B18A4FF326ED3EEA0D7B70 /* FingaCore.cpp */; };
+		ACB22DEF5DE317F18F677C53 /* ball_model.json in Resources */ = {isa = PBXBuildFile; fileRef = D21C7C493F4F0F2A1E183438 /* ball_model.json */; };
+		4EF192D2E0BE8AA4588C5B83 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 79C658F012E04E065A9EEA36 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F5BF48AA40CAD7891EB709FC /* FingaTracer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FingaTracer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		06742D1A8B3D7B7CF700A28F /* FingaTracerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FingaTracerApp.swift"; sourceTree = "<group>"; };
+		9C0823331B2D3340C312CF48 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ContentView.swift"; sourceTree = "<group>"; };
+		08069AE81326F73F8683A917 /* CameraEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine.swift"; sourceTree = "<group>"; };
+		CA0064569BA94323003C84D3 /* ModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModelStore.swift"; sourceTree = "<group>"; };
+		7669C569E0CB66ED149C3E95 /* TrailPainter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrailPainter.swift"; sourceTree = "<group>"; };
+		7B77FA14139F1F75B2C7DD7E /* FTTracker.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "FTTracker.mm"; sourceTree = "<group>"; };
+		B8B18A4FF326ED3EEA0D7B70 /* FingaCore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "FingaCore.cpp"; sourceTree = "<group>"; };
+		4FF1239667AD92B59CE0E34B /* FTTracker.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FTTracker.h"; sourceTree = "<group>"; };
+		E357C9FC856FB940CE5EF82E /* FingaTracer-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FingaTracer-Bridging-Header.h"; sourceTree = "<group>"; };
+		018D14C2A5C43302EF762028 /* FingaCore.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = "FingaCore.hpp"; sourceTree = "<group>"; };
+		2539E87A7D7C16A989292545 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		D21C7C493F4F0F2A1E183438 /* ball_model.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "ball_model.json"; sourceTree = "<group>"; };
+		79C658F012E04E065A9EEA36 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		188DDD0BCF9FD45BE5533D83 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		48DF070F17A9BC28E5854885 /* None */ = {
+			isa = PBXGroup;
+			children = (
+				B4B8F13F660ACCE4F40BA976 /* FingaTracer */,
+				58FB7067040BAE602651590A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B4B8F13F660ACCE4F40BA976 /* FingaTracer */ = {
+			isa = PBXGroup;
+			children = (
+				06742D1A8B3D7B7CF700A28F /* FingaTracerApp.swift */,
+				9C0823331B2D3340C312CF48 /* ContentView.swift */,
+				08069AE81326F73F8683A917 /* CameraEngine.swift */,
+				CA0064569BA94323003C84D3 /* ModelStore.swift */,
+				7669C569E0CB66ED149C3E95 /* TrailPainter.swift */,
+				7B77FA14139F1F75B2C7DD7E /* FTTracker.mm */,
+				4FF1239667AD92B59CE0E34B /* FTTracker.h */,
+				E357C9FC856FB940CE5EF82E /* FingaTracer-Bridging-Header.h */,
+				2539E87A7D7C16A989292545 /* Info.plist */,
+				D21C7C493F4F0F2A1E183438 /* ball_model.json */,
+				79C658F012E04E065A9EEA36 /* Assets.xcassets */,
+				8780D057ECE6CFF7FFAB3226 /* Core */,
+			);
+			path = FingaTracer;
+			sourceTree = "<group>";
+		};
+		8780D057ECE6CFF7FFAB3226 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				B8B18A4FF326ED3EEA0D7B70 /* FingaCore.cpp */,
+				018D14C2A5C43302EF762028 /* FingaCore.hpp */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		58FB7067040BAE602651590A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F5BF48AA40CAD7891EB709FC /* FingaTracer.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		42AEFBAE01D2DFD981F7DA7D /* FingaTracer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4E8A3F521412FF83F015FDA8 /* Build configuration list for PBXNativeTarget "FingaTracer" */;
+			buildPhases = (
+				70AFFA3CC10687CEED98F05A /* Sources */,
+				188DDD0BCF9FD45BE5533D83 /* Frameworks */,
+				9F82B2C6D1A44F78A245A615 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FingaTracer;
+			productName = FingaTracer;
+			productReference = F5BF48AA40CAD7891EB709FC /* FingaTracer.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46F86FAA6BBF9AC94A7E4595 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					42AEFBAE01D2DFD981F7DA7D = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = C6C6C4AE6490A1638F29B90E /* Build configuration list for PBXProject "FingaTracer" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 48DF070F17A9BC28E5854885;
+			productRefGroup = 58FB7067040BAE602651590A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				42AEFBAE01D2DFD981F7DA7D /* FingaTracer */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9F82B2C6D1A44F78A245A615 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ACB22DEF5DE317F18F677C53 /* ball_model.json in Resources */,
+				4EF192D2E0BE8AA4588C5B83 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		70AFFA3CC10687CEED98F05A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C580406691BA57C0CC3F049D /* FingaTracerApp.swift in Sources */,
+				CA7421BC8B53E8A7E7051509 /* ContentView.swift in Sources */,
+				6AFADDE82B2F4560F5C3FEC7 /* CameraEngine.swift in Sources */,
+				201950026B8DF1D4D0EFFAE0 /* ModelStore.swift in Sources */,
+				6ACFE09ABDB438769DB9332F /* TrailPainter.swift in Sources */,
+				6E5152B699092824D430738B /* FTTracker.mm in Sources */,
+				FADFE3D6E43B016765C86F6A /* FingaCore.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		CD133EDCC76AC9754B53493F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				GCC_PREPROCESSOR_DEFINITIONS = "DEBUG=1 $(inherited)";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		F5436A48943AF275A949A835 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C551B2C03298D59B5FCF0B13 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FingaTracer/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fingagolffan.fingatracer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "FingaTracer/FingaTracer-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EFB20550C5E6D656DE8192A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FingaTracer/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fingagolffan.fingatracer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "FingaTracer/FingaTracer-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C6C6C4AE6490A1638F29B90E /* Build configuration list for PBXProject "FingaTracer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CD133EDCC76AC9754B53493F /* Debug */,
+				F5436A48943AF275A949A835 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4E8A3F521412FF83F015FDA8 /* Build configuration list for PBXNativeTarget "FingaTracer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C551B2C03298D59B5FCF0B13 /* Debug */,
+				EFB20550C5E6D656DE8192A3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+}
