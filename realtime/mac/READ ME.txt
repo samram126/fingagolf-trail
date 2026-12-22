@@ -8,7 +8,8 @@ Start live tracer     Opens the camera and draws the trail while the ball flies.
                       Every session is saved to Movies/Finga Tracer.
 Trace a video         Pick a recorded shot; it is traced and saved to Movies/Finga Tracer.
 Import new training   Pick a new ball_model.json when Claude retrains the tracer.
-Reset training        Go back to the training that came with the app.
+Reset training        Go back to the training that came with the app. Run this once
+                      after getting a new app if you had imported a training file.
 
 First time: double-click a launcher. If macOS says it can't be opened, right-click it,
 choose Open, then Open again. The first start sets things up (about a minute, needs

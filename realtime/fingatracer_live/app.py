@@ -90,8 +90,15 @@ def run(args, on_frame=None):
             det.model = model
             det.p_min = args.p_min
             det.p_unclean = args.p_unclean   # cluttered blobs only if clearly a ball
-            trk.p_track = args.p_track
-            trk.p_relax = args.p_relax
+            trk.p_track, trk.p_relax = 0.9, 0.92
+            if getattr(model, "needs_patches", False):
+                trk.use_net_settings()
+            if args.p_track is not None:
+                trk.p_track = args.p_track
+            if args.p_relax is not None:
+                trk.p_relax = args.p_relax
+            if args.sure_window is not None:
+                trk.sure_window = args.sure_window
             trk.fast_confirm = args.fast_confirm
             trk.slow_ok = args.slow_ok
             trk.use_anchor = args.start_spot
@@ -281,9 +288,11 @@ def parser():
                    help="Drop whole-frame candidates the classifier scores below this.")
     p.add_argument("--p-unclean", type=float, default=0.95,
                    help="Keep blobs touching other motion only if scored this high.")
-    p.add_argument("--p-relax", type=float, default=0.92,
+    p.add_argument("--sure-window", type=int, default=None,
+                   help="Confirm on the last N points when the network is sure of them (0 = off).")
+    p.add_argument("--p-relax", type=float, default=None,
                    help="A path scored this high may be drawn near the player.")
-    p.add_argument("--p-track", type=float, default=0.9,
+    p.add_argument("--p-track", type=float, default=None,
                    help="Average classifier score a path needs to be drawn.")
     return p
 

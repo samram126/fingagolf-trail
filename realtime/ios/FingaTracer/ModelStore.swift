@@ -39,7 +39,7 @@ final class ModelStore: ObservableObject {
             return "Couldn't save the training: \(error.localizedDescription)"
         }
         refresh()
-        return "New training is in (\(trees) trees). The tracer is using it now."
+        return "New training is in. The tracer is using it now."
     }
 
     func useBuiltIn() {

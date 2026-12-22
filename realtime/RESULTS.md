@@ -4,6 +4,38 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
+## Picture network, trained on every angle (Dec 22)
+
+The old classifier only got 12 measurements per blob, most of which change with
+the camera position. It is replaced by a small network that looks at the blob's
+picture over three frames. Trained on 96 labelled shots plus 41 clips that never
+had a trail video (Sept 17 and 20, Oct 23, Nov 25; paths found by the first round's
+network and checked by eye) and the iPhone clip filmed low behind the ball.
+
+96 labelled shots, C++ core. Rows marked held-out: each shot is scored by a
+model that never saw it (5 folds).
+
+| | Flight traced | Roll traced | Wrong inside the reference | Wrong, all | Never traced | Starts within 10 frames |
+|---|---|---|---|---|---|---|
+| Tree model, same 5 folds (held-out) | 2482 / 3341 (74%) | 621 / 819 (76%) | 105 | 457 / 5237 | 11 | 76 / 96 |
+| Shipped Dec 21 model (had trained on 55 of these) | 2629 (79%) | 699 (85%) | 132 | 601 / 5672 | 5 | 82 / 96 |
+| **Picture network + new confirm rule (held-out)** | **2849 (85%)** | **731 (89%)** | **86** | 471 / 5891 | **2** | **89 / 96** |
+
+- Most of "Wrong, all" is the real ball rolling on after the reference ends
+  (checked by eye on 13 clips with the most of them). Real mistakes seen there: a
+  ceiling light while the camera was being moved (415), the ball in a hand being
+  picked up and a table edge after the shot (427, 307).
+- **Confirm rule.** The network often saw the ball for 20 frames while the path
+  was rejected for one early miss or a bounce. A path may now also pass on its
+  last 6 points if the network is sure of them (`sure_window`).
+- **iPhone clip low behind the ball**, never trained on: all 10 fold networks
+  trace it from frame 252-255, the hit. Cut off at the top of the flight it
+  is already confirmed by 5 of the 10 (the Dec 21 model: not yet).
+- Speed (Python, 4 cores, 1440x2560): 36 fps, p95 48 ms (tree model: 47 fps, 36 ms).
+  iPhone-size 720x1280: 65 fps. C++ core, one thread: 33 ms and 20 ms per frame.
+- C++ and Python give the same trail on all 8 clips compared.
+- Still missed: 432 and 306 when held out, and the first few frames off the club.
+
 ## 30 more shots from September (Dec 19): kept the 55-shot model
 
 30 more shots with finished trail videos were found: Sept 20 (231–247, 12

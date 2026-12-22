@@ -1046,9 +1046,26 @@ public:
         return m;
     }
 
-    bool looksLikeBall(double minTravel, double minStep, bool useModel, double pTrack, double pRelax, double slowOk) {
+    // window > 0: a track that fails as a whole may still pass on its last
+    // `window` measured points (an early miss or a bounce no longer blocks it)
+    bool looksLikeBall(double minTravel, double minStep, bool useModel, double pTrack, double pRelax, double slowOk,
+                       int window = 0, double pWindow = 1.0, double winSlow = 1.0) {
+        if (looksAt(points, nUnclean, minTravel, minStep, useModel, pTrack, pRelax, slowOk)) return true;
+        if (window <= 0) return false;
+        std::vector<Point> w; int n = 0, un = 0; double sp = 0;
+        for (size_t i = points.size(); i-- > 0 && n < window;) {
+            w.push_back(points[i]);
+            if (points[i].measured) { n++; un += (int)!points[i].clean; sp += points[i].p; }
+        }
+        if (n < window || sp / n < pWindow) return false;
+        std::reverse(w.begin(), w.end());
+        return looksAt(w, un, minTravel, minStep, useModel, pTrack, pRelax, slowOk * winSlow);
+    }
+    bool looksAt(const std::vector<Point>& points, int nUnclean, double minTravel, double minStep, bool useModel,
+                 double pTrack, double pRelax, double slowOk) const {
         const double maxTurnDeg = 70.0; double busyMax = 0.03; const int clearPts = 3; double minContrast = 1.8;
-        std::vector<Point> m = measured();
+        std::vector<Point> m;
+        for (auto& p : points) if (p.measured) m.push_back(p);
         double rateK = 0.35;
         if (useModel) {
             std::vector<double> ps; for (auto& q_ : m) ps.push_back(q_.p);
@@ -1209,7 +1226,7 @@ bool ShotTracker::leftFrame(const Track& t, double fh) const {
     return edge < std::max(3.0 * step, 0.03 * W);
 }
 
-bool ShotTracker::looks(Track& t) const { return t.looksLikeBall(minTravel, minStep, useModel, pTrack, pRelax, slowOk); }
+bool ShotTracker::looks(Track& t) const { return t.looksLikeBall(minTravel, minStep, useModel, pTrack, pRelax, slowOk, window, pWindow, winSlow); }
 
 State ShotTracker::update(int64_t seq, std::vector<Candidate>& cands, int fh, const std::vector<Launch>& launches) {
     (void)launches;  // tracks tied to rest-spot launches are off in the app
@@ -1548,6 +1565,11 @@ bool FingaCore::loadModel(const std::string& json, std::string* err) {
     if (!m.load(json, err)) return false;
     model = std::move(m);
     det.model = &model;
+    // the patch network is right far more often than the old classifier, so
+    // it needs less proof from the path (tracker.py use_net_settings)
+    bool n = model.isNet();
+    trk.pTrack = n ? 0.75 : 0.9; trk.pRelax = n ? 0.85 : 0.92;
+    trk.window = n ? 6 : 0; trk.pWindow = 0.95; trk.winSlow = n ? 0.4 : 1.0;
     return true;
 }
 
@@ -1585,6 +1607,16 @@ State FingaCore::process(const uint8_t* px, int stride, int ch, int64_t seq) {
     State st_ = trk.update(seq, cands, height, launches);
     PT(3)
     return st_;
+}
+
+bool FingaCore::setParam(const std::string& n, double v) {
+#define FT_P(obj, f) if (n == #f) { obj.f = (decltype(obj.f))v; return true; }
+    FT_P(det, pMin) FT_P(det, pHint) FT_P(det, pUnclean) FT_P(det, maxBlobs)
+    FT_P(trk, pTrack) FT_P(trk, pRelax) FT_P(trk, pBack) FT_P(trk, pKeep) FT_P(trk, slowOk) FT_P(trk, pBounce)
+    FT_P(trk, pLaunch) FT_P(trk, pLaunchMean) FT_P(trk, confirmHits) FT_P(trk, minTravel) FT_P(trk, maxCoast)
+    FT_P(trk, window) FT_P(trk, pWindow) FT_P(trk, winSlow) FT_P(trk, backMisses) FT_P(trk, slowEnd) FT_P(trk, minStep) FT_P(trk, backDark) FT_P(trk, backPolarSat)
+#undef FT_P
+    return false;
 }
 
 }  // namespace finga

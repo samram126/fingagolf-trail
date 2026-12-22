@@ -357,6 +357,12 @@ class ShotTracker:
         self.slow_ok = 0.5       # <1: a sure-ball path may move this much slower
         self.fast_confirm = False  # with a classifier, confirm after confirm_hits
         self.use_anchor = False  # tie tracks to rest-spot launch events
+        # with the patch network: a path that fails as a whole may still pass
+        # on its last this-many points if the network is sure of every one of
+        # them (an early miss or a bounce no longer blocks it). 0 = off.
+        self.sure_window = 0
+        self.p_window = 0.95     # how sure (average over the window)
+        self.win_slow = 1.0      # speed limits are multiplied by this there
         self.window = 0          # >0: confirm on the latest this-many points
         self.edge_exit = True    # a ball last seen at the edge heading out has left
         self.jump_gap_cap = 3    # a re-found ball may be at most this many frames' moves away
@@ -521,6 +527,27 @@ class ShotTracker:
                 return L
         return None
 
+    def use_net_settings(self):
+        """Thresholds for the patch network (net.py). It is right far more
+        often than the old classifier, so it needs less proof from the path."""
+        self.p_track, self.p_relax = 0.75, 0.85
+        self.sure_window, self.p_window, self.win_slow = 6, 0.95, 0.4
+
+    def _looks(self, t):
+        kw = dict(p_track=self.p_track, p_relax=self.p_relax,
+                  shape_window=self.shape_window, strict_slow=self.strict_slow)
+        if t.looks_like_ball(self.min_travel, self.min_step, slow_ok=self.slow_ok,
+                             window=self.window, **kw):
+            return True
+        n = self.sure_window
+        if not n or self.p_track is None:
+            return False
+        m = t.measured()[-n:]
+        if len(m) < n or sum(q.p for q in m) / n < self.p_window:
+            return False
+        return t.looks_like_ball(self.min_travel, self.min_step,
+                                 slow_ok=self.slow_ok * self.win_slow, window=n, **kw)
+
     def update(self, seq, cands, frame_h, launches=()):
         self.frame_h = frame_h
         if self.state == "DONE" and cands:
@@ -638,11 +665,7 @@ class ShotTracker:
                 # judge it now that it's complete, and draw it if it's a ball.
                 ok = [t for t in exited
                       if sum(1 for q in t.points if q.measured) >= self.exit_hits
-                      and t.looks_like_ball(self.min_travel, self.min_step,
-                                            p_track=self.p_track, p_relax=self.p_relax,
-                                            slow_ok=self.slow_ok, window=self.window,
-                                            shape_window=self.shape_window,
-                                            strict_slow=self.strict_slow)]
+                      and self._looks(t)]
                 if ok:
                     t = max(ok, key=lambda t: t.hits)
                     # drop the coasted exit frame(s) before confirming
@@ -666,13 +689,7 @@ class ShotTracker:
                 return self.confirm_hits + 2          # no launch seen: be strict
             ready = [t for t in self.tentative
                      if t.hits >= needed(t) and t.misses == 0
-                     and t.looks_like_ball(self.min_travel, self.min_step,
-                                           p_track=self.p_track,
-                                           p_relax=self.p_relax,
-                                           slow_ok=self.slow_ok,
-                                           window=self.window,
-                                           shape_window=self.shape_window,
-                                           strict_slow=self.strict_slow)]
+                     and self._looks(t)]
             if ready and self.state == "WAITING" and self.last_end and self.last_end[1] is not None:
                 why, lp, _ = self.last_end
                 def plausible(t):

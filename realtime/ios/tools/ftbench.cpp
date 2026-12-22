@@ -16,6 +16,14 @@ int main(int argc, char** argv) {
     FingaCore core(W, H, fps);
     std::string err;
     if (!core.loadModel(ss.str(), &err)) { fprintf(stderr, "model: %s\n", err.c_str()); return 1; }
+    // FT_SET="pMin=0.4,pTrack=0.8": try other tracker settings
+    if (const char* e = getenv("FT_SET")) {
+        std::stringstream es(e); std::string kv;
+        while (std::getline(es, kv, ',')) {
+            size_t q = kv.find('=');
+            if (q == std::string::npos || !core.setParam(kv.substr(0, q), atof(kv.c_str() + q + 1))) { fprintf(stderr, "bad setting %s\n", kv.c_str()); return 1; }
+        }
+    }
     std::vector<uint8_t> buf((size_t)W * H * 3);
     // FT_BGRA=1: feed the core padded BGRA rows, as an iPhone camera does
     bool bgra = getenv("FT_BGRA") != nullptr;

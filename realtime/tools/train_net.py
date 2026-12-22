@@ -139,6 +139,10 @@ def main():
     p.add_argument("data", nargs="+"); p.add_argument("--out"); p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--folds", type=int, default=0); p.add_argument("--fold", type=int); p.add_argument("--fold-dir")
     p.add_argument("--never", default="", help="comma list of clips never trained on, only scored")
+    p.add_argument("--bias", type=float, default=1.5,
+                   help="Added to the saved network's score. Training shows it 3 not-balls per ball, which makes it "
+                        "shy; 1.5 traced the most of each shot for almost no extra wrong points (RESULTS.md).")
+    p.add_argument("--always", default="", help="comma list of name prefixes trained on in every fold, never scored")
     p.add_argument("--threads", type=int, default=0); p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
     if a.threads:
@@ -150,11 +154,14 @@ def main():
             D[os.path.basename(f)[:-4]] = (z["X"], feats(z["F"]), z["y"])
     never = set(filter(None, a.never.split(",")))
     names = sorted(n for n in D if n not in never)
-    held = set(names[a.fold::a.folds]) if a.folds else set()
+    always = tuple(filter(None, a.always.split(",")))
+    held = set([n for n in names if not (always and n.startswith(always))][a.fold::a.folds]) if a.folds else set()
     tr = [n for n in names if n not in held]
     net = fit([D[n] for n in tr], a.epochs, a.seed)
     out = a.out or os.path.join(a.fold_dir, f"fold{a.fold}.json")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with torch.no_grad():
+        net.f2.bias += a.bias
     export(net, out, {"clips": tr, "held_out": sorted(held), "never": sorted(never),
                       "balls": int(sum((D[n][2] == 1).sum() for n in tr))})
     for lab, ns in (("held-out", held), ("never-trained", never & set(D))):

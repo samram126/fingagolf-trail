@@ -186,6 +186,7 @@ public:
     int confirmHits; double minTravel, maxStep, minStep; int maxCoast, reentry;
     double qAcc = 0.6; int maxTentative = 80;
     bool useModel = true; double pTrack = 0.9, pRelax = 0.92, slowEnd = 0.0025, pBack = 0.3, pKeep = 0.2, slowOk = 0.5;
+    int window = 0; double pWindow = 0.95, winSlow = 1.0;   // confirm on the last points only (see looksLikeBall)
     bool edgeExit = true; int jumpGapCap = 3;
     bool bounce = true; double pBounce = 0.9;
     bool findLaunch = true; double pLaunch = 0.5, pLaunchMean = 0.7; int launchMin = 5; double launchHalf = 0.3;
@@ -235,6 +236,8 @@ public:
     State state() const { return trk.state; }
     const std::vector<std::pair<int64_t, std::string>>& events() const { return trk.events; }
     int modelTrees() const { return model.nTrees(); }
+    bool modelIsNet() const { return model.isNet(); }
+    bool setParam(const std::string& name, double v);   // for tools/ftbench tuning runs
     int width, height;
 private:
     BallModel model;

@@ -51,13 +51,13 @@ queueing up and latency can't grow.
    now, the picture changed the same way against both; where it was, the
    change has the opposite sign, so blurred ghosts drop out. No future frames,
    no whole-clip background.
-2. **Score each blob with the trained ball model.** Every motion blob gets 12
-   cheap measurements (size, shape, contrast against the noise, brighter or
-   darker than what it covers, brightness, colour, clutter around it, recent
-   motion there, height in frame). A small gradient-boosted tree model
-   (`ball_model.json`, trained on 19 of your clips, run in plain NumPy in
-   under 1 ms) turns them into a ball probability. Blobs it scores below 0.5
-   are ignored; blobs touching other motion are kept only above 0.95.
+2. **Score each blob with the trained ball network.** A small neural network
+   (`ball_model.json`, run in plain NumPy or C++, a few ms per frame) looks at
+   the picture around each motion blob in this frame and the two before it, plus
+   nine measurements that don't depend on where the camera is. It was trained
+   on tilted, mirrored, zoomed and re-lit copies of 145 clip sets, so it knows the
+   ball itself and not one camera position. Blobs it scores below 0.5 are
+   ignored; blobs touching other motion are kept only above 0.95.
 3. **Reject the player.** A slowly-fading map of where things have been moving
    marks the player's zone. A ball is only believed once it is seen clear of
    that zone, isolated, moving a good part of its own size per frame, and
@@ -68,8 +68,8 @@ queueing up and latency can't grow.
    searches only a window around that prediction (sized from the filter's own
    uncertainty), and corrects with what it measures. A path becomes the ball
    after 7 agreeing frames at ≥40 fps (6 at 30 fps) whose average ball score
-   is at least 0.9 and which pass the motion rules; its earlier points are
-   drawn at that moment. `--fast-confirm` confirms 2 frames sooner at the
+   is at least 0.75 and which pass the motion rules, or whose last 6 points it is
+   sure of (0.95); its earlier points are drawn at that moment. `--fast-confirm` confirms 2 frames sooner at the
    cost of a few more wrong lines.
 5. **Uncertain is not drawn.** If the ball isn't found where predicted the
    filter coasts a few frames: the window shows `UNCERTAIN` and a "?" ring at
@@ -84,16 +84,18 @@ queueing up and latency can't grow.
 ```bash
 # reference paths from approved offline trail videos
 python3 tools/gt_from_trail.py raw.mp4 raw_trail.mp4 --out gt/NNN.json
-# blobs + ball/not-ball labels per clip, then train (prints held-out scores)
-python3 tools/build_dataset.py raw.mp4 gt/NNN.json ds/NNN.npz [lo:hi]
-python3 tools/train_model.py ds/*.npz --out fingatracer_live/ball_model.json
+# picture patches + ball/not-ball labels per clip, then train
+python3 tools/build_patches.py raw.mp4 gt/NNN.json ds/NNN.npz [lo:hi]
+python3 tools/train_net.py ds/*.npz --out fingatracer_live/ball_model.json
+# held-out scores: 5 networks, each blind to a fifth of the clips
+python3 tools/train_net.py ds/*.npz --folds 5 --fold 0 --fold-dir nets/
 ```
 
-`lo:hi` labels only that frame window (for long recordings). The shipped
-model is trained on 55 shots (19 December + 36 October). `tools/suite3.sh`
-and `tools/grp.py` run and total a whole test set.
+`lo:hi` labels only that frame window; stop it at the end of the reference, or
+the ball still rolling after it is taught as "not ball". The older tree model
+(`build_dataset.py`, `train_model.py`) still loads and keeps its own thresholds.
 
-`sklearn` is only needed for training; the tracer itself needs only OpenCV
+PyTorch (or `sklearn` for the tree model) is only needed for training; the tracer itself needs only OpenCV
 and NumPy.
 
 ## Measure it

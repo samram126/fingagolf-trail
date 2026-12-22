@@ -7,7 +7,7 @@ T={'start':0,'mid':0,'end':0,'none':0,'tot':0}
 rows=[]
 for p in sorted(glob.glob(f'runs/{run}/*.json')):
     n=os.path.basename(p)[:-5]
-    gp='/home/claude/fingagolf-trail/realtime/testdata/shot432_gt.json' if n=='432' else f'gt/{n}.json'
+    gp=f'gt/{n}.json'
     g=json.load(open(gp)); pts={int(k):v for k,v in g['points'].items()}
     d=json.load(open(p)); drawn={s:(x,y) for seg in d['trail'] for s,x,y in seg}
     ks=sorted(pts)
