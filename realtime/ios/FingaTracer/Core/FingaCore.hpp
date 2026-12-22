@@ -49,9 +49,17 @@ class BallModel {
 public:
     bool load(const std::string& json, std::string* err = nullptr);
     double predict(const float* f) const;
-    bool ok() const { return !trees.empty(); }
-    int nTrees() const { return (int)trees.size(); }
+    // patch network (net.py): 12 features + 4 x 32 x 32 picture around the blob
+    double predictPatch(const float* f, const uint8_t* patch) const;
+    bool isNet() const { return net; }
+    bool ok() const { return net || !trees.empty(); }
+    int nTrees() const { return net ? 1 : (int)trees.size(); }
+    static const int PS = 32;
 private:
+    bool net = false;
+    struct Conv { int in = 0, out = 0; std::vector<float> w, b; };   // w: y,x,in,out
+    struct Dense { int in = 0, out = 0; std::vector<float> w, b; };  // w: out,in
+    Conv conv[3]; Dense fc[2]; std::vector<int> netFeats;
     struct Tree {
         std::vector<int> feature, left, right;
         std::vector<double> threshold, value;
@@ -112,6 +120,8 @@ private:
     // current frame, for colour
     const uint8_t* curPx = nullptr; int curStride = 0, curCh = 4;
     const Grey* pastSat = nullptr;  // set while searching a buffered frame
+    Grey curSat; bool curSatOk = false;  // colourfulness of the current frame
+    void cutPatch(const Candidate& c, const Grey& sat, uint8_t* out) const;
     int actS = 8;
     FloatImg activity;
     double actAlpha = 0.06;

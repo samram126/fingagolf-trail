@@ -68,5 +68,13 @@ def load(path=None):
     if path:
         if not os.path.exists(path):
             raise SystemExit(f"Ball model not found: {path}")
-        return BallModel(path)
-    return BallModel(DEFAULT_PATH) if os.path.exists(DEFAULT_PATH) else None
+    elif os.path.exists(DEFAULT_PATH):
+        path = DEFAULT_PATH
+    else:
+        return None
+    with open(path) as fh:
+        d = json.load(fh)
+    if d.get("type") == "patchnet":
+        from .net import PatchNet
+        return PatchNet(d)
+    return BallModel(path)

@@ -374,11 +374,71 @@ struct JP {
 };
 }  // namespace
 
+static bool b64floats(const std::string& s, std::vector<float>& out) {
+    std::vector<uint8_t> d; d.reserve(s.size() * 3 / 4);
+    uint32_t acc = 0; int bits = 0;
+    for (char c : s) {
+        int v;
+        if (c >= 'A' && c <= 'Z') v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '+') v = 62;
+        else if (c == '/') v = 63;
+        else if (c == '=') break;
+        else return false;
+        acc = (acc << 6) | (uint32_t)v; bits += 6;
+        if (bits >= 8) { bits -= 8; d.push_back((uint8_t)(acc >> bits)); }
+    }
+    if (d.size() % 4) return false;
+    out.resize(d.size() / 4);
+    memcpy(out.data(), d.data(), d.size());      // little-endian, as on every iPhone
+    return true;
+}
+
 bool BallModel::load(const std::string& json, std::string* err) {
     JP jp{json.data(), json.data() + json.size()};
     JV root = jp.val();
     auto fail = [&](const char* m) { if (err) *err = m; return false; };
     if (jp.bad || root.t != JV::OBJ) return fail("not a JSON object");
+    const JV* ty = root.get("type");
+    if (ty && ty->s == "patchnet") {
+        const JV* ver = root.get("version"); const JV* sz = root.get("size");
+        if (!ver || ver->n != 1 || !sz || sz->n != PS) return fail("this training needs a newer version of the app");
+        const JV* W = root.get("weights"); const JV* Fs = root.get("feats");
+        if (!W || !Fs || Fs->t != JV::ARR) return fail("training file is incomplete");
+        std::vector<int> nf;
+        for (const JV& v : Fs->a) { if (v.n < 0 || v.n > 11) return fail("bad feature list"); nf.push_back((int)v.n); }
+        auto grab = [&](const std::string& n, std::vector<float>& o, std::vector<int>& shape) {
+            const JV* e = W->get(n.c_str()); if (!e) return false;
+            const JV* sh = e->get("shape"); const JV* da = e->get("data");
+            if (!sh || !da || !b64floats(da->s, o)) return false;
+            size_t tot = 1; shape.clear();
+            for (const JV& v : sh->a) { if (v.n < 1 || v.n > 4096) return false; shape.push_back((int)v.n); tot *= (size_t)v.n; }
+            return tot == o.size();
+        };
+        Conv cv[3]; Dense dn[2]; int ch = 4;
+        for (int i = 0; i < 3; i++) {
+            std::vector<float> w; std::vector<int> sh, sb; std::string n = "c" + std::to_string(i + 1);
+            if (!grab(n + ".weight", w, sh) || !grab(n + ".bias", cv[i].b, sb) || sh.size() != 4 ||
+                sh[1] != ch || sh[2] != 3 || sh[3] != 3 || (int)cv[i].b.size() != sh[0]) return fail("bad network layer");
+            int O = sh[0], I = sh[1]; cv[i].in = I; cv[i].out = O; cv[i].w.resize(w.size());
+            for (int o = 0; o < O; o++) for (int a = 0; a < I; a++) for (int q = 0; q < 9; q++)
+                cv[i].w[((size_t)q * I + a) * O + o] = w[((size_t)o * I + a) * 9 + q];
+            ch = O;
+        }
+        int in = ch * (PS / 8) * (PS / 8) + (int)nf.size();
+        for (int i = 0; i < 2; i++) {
+            std::vector<int> sh, sb; std::string n = "f" + std::to_string(i + 1);
+            if (!grab(n + ".weight", dn[i].w, sh) || !grab(n + ".bias", dn[i].b, sb) || sh.size() != 2 ||
+                sh[1] != in || (int)dn[i].b.size() != sh[0]) return fail("bad network layer");
+            dn[i].in = in; dn[i].out = sh[0]; in = sh[0];
+        }
+        if (in != 1) return fail("bad network output");
+        for (int i = 0; i < 3; i++) conv[i] = std::move(cv[i]);
+        for (int i = 0; i < 2; i++) fc[i] = std::move(dn[i]);
+        netFeats = nf; trees.clear(); net = true;
+        return true;
+    }
     const JV* b = root.get("baseline"); const JV* T = root.get("trees");
     if (!b || b->t != JV::NUM || !T || T->t != JV::ARR || T->a.empty()) return fail("not a Finga Tracer training file");
     std::vector<Tree> out;
@@ -402,7 +462,7 @@ bool BallModel::load(const std::string& json, std::string* err) {
                                 (size_t)tr.left[i] >= n || (size_t)tr.right[i] >= n)) return fail("bad tree");
         out.push_back(std::move(tr));
     }
-    base = b->n; trees.swap(out);
+    base = b->n; trees.swap(out); net = false;
     return true;
 }
 
@@ -420,7 +480,84 @@ double BallModel::predict(const float* f) const {
     return 1.0 / (1.0 + std::exp(-raw));
 }
 
+double BallModel::predictPatch(const float* f, const uint8_t* patch) const {
+    int S = PS, C = 4;
+    std::vector<float> x((size_t)S * S * C), y;
+    double m = 0;
+    for (int i = 0; i < 3 * S * S; i++) m += patch[i];
+    float mean_ = (float)(m / (3 * S * S));
+    for (int i = 0; i < S * S; i++) {
+        for (int c = 0; c < 3; c++) x[(size_t)i * 4 + c] = (patch[c * S * S + i] - mean_) / 64.f;
+        x[(size_t)i * 4 + 3] = patch[3 * S * S + i] / 128.f;
+    }
+    std::vector<float> acc;
+    for (const Conv& L : conv) {
+        int O = L.out, H2 = S / 2;
+        y.assign((size_t)H2 * H2 * O, 0.f);        // relu then 2x2 max, so 0 is the floor
+        acc.resize(O);
+        float* A = acc.data();
+        for (int r = 0; r < S; r++) for (int c = 0; c < S; c++) {
+            for (int o = 0; o < O; o++) A[o] = L.b[o];
+            for (int q = 0; q < 9; q++) {
+                int rr = r + q / 3 - 1, cc = c + q % 3 - 1;
+                if (rr < 0 || cc < 0 || rr >= S || cc >= S) continue;
+                const float* in = &x[((size_t)rr * S + cc) * C];
+                const float* w = &L.w[(size_t)q * C * O];
+                for (int a = 0; a < C; a++, w += O) {
+                    float v = in[a];
+                    if (v == 0.f) continue;
+                    for (int o = 0; o < O; o++) A[o] += v * w[o];
+                }
+            }
+            float* d = &y[((size_t)(r / 2) * H2 + c / 2) * O];
+            for (int o = 0; o < O; o++) d[o] = std::max(d[o], A[o]);
+        }
+        x.swap(y); S = H2; C = O;
+    }
+    std::vector<float> v((size_t)fc[0].in);
+    for (int c = 0; c < C; c++) for (int i = 0; i < S * S; i++) v[(size_t)c * S * S + i] = x[(size_t)i * C + c];
+    size_t p = (size_t)C * S * S;
+    for (int k : netFeats) {
+        float q = f[k];
+        if (k == 0) q /= 6.f; else if (k == 1) q /= 4.f; else if (k == 3) q = std::log1p(q) / 3.f;
+        v[p++] = q;
+    }
+    std::vector<float> h((size_t)fc[0].out);
+    double z = fc[1].b[0];
+    for (int o = 0; o < fc[0].out; o++) {
+        const float* w = &fc[0].w[(size_t)o * fc[0].in];
+        float t = fc[0].b[o];
+        for (int i = 0; i < fc[0].in; i++) t += w[i] * v[i];
+        if (t > 0) z += t * fc[1].w[o];
+    }
+    return 1.0 / (1.0 + std::exp(-z));
+}
+
 // ================================================================ detector
+// patches.py: 4 x 32 x 32 around the blob, bilinear, edges repeated
+void MotionDetector::cutPatch(const Candidate& c, const Grey& sat, uint8_t* out) const {
+    const int S = BallModel::PS;
+    double cx = (c.x + 0.5) * scale - 0.5, cy = (c.y + 0.5) * scale - 0.5;
+    double kk = std::max((double)S, 2.0 * std::max(c.w * scale, c.h * scale)) / S;
+    const Grey* pl[4] = {&hist[2], &hist[1], &hist[0], &sat};
+    int xi[S], yi[S]; double xf[S], yf[S];
+    for (int i = 0; i < S; i++) {
+        double o = (i - (S - 1) / 2.0) * kk;
+        double x = std::min(std::max(cx + o, 0.0), ww - 1.0), y = std::min(std::max(cy + o, 0.0), wh - 1.0);
+        xi[i] = std::min((int)x, ww - 2); yi[i] = std::min((int)y, wh - 2);
+        xf[i] = x - xi[i]; yf[i] = y - yi[i];
+    }
+    for (int q = 0; q < 4; q++)
+        for (int j = 0; j < S; j++) {
+            const uint8_t* a = pl[q]->row(yi[j]); const uint8_t* b = pl[q]->row(yi[j] + 1);
+            for (int i = 0; i < S; i++) {
+                double t = a[xi[i]] * (1 - xf[i]) + a[xi[i] + 1] * xf[i];
+                double u = b[xi[i]] * (1 - xf[i]) + b[xi[i] + 1] * xf[i];
+                *out++ = (uint8_t)(t * (1 - yf[j]) + u * yf[j] + 0.5);
+            }
+        }
+}
+
 MotionDetector::MotionDetector(int fW, int fH, int workW) : fullW(fW), fullH(fH) {
     k = std::max(1, (int)std::lround(std::max(fW, fH) / (double)workW));
     scale = 1.0 / k;
@@ -441,6 +578,7 @@ bool MotionDetector::push(const uint8_t* px, int stride, int ch, int64_t seq) {
     if (hist.size() > 3) hist.pop_front();
     grey = g;
     curPx = px; curStride = stride; curCh = ch;
+    curSatOk = false;
     if (bufMax) {
         BufFrame f;
         f.seq = seq; f.grey = g;
@@ -650,7 +788,19 @@ std::vector<Candidate> MotionDetector::detect(const Roi& roi, double maxAreaFull
         out.push_back(cd);
     }
     if (model && model->ok() && !out.empty()) {
-        for (auto& c : out) c.p = model->predict(c.feat);
+        if (model->isNet()) {
+            if (!pastSat && !curSatOk) {
+                curSat = bufMax && !buf.empty() ? buf.back().sat : satMap(curPx, curStride, curCh, fullW, fullH, k);
+                curSatOk = true;
+            }
+            std::vector<uint8_t> patch(4 * BallModel::PS * BallModel::PS);
+            for (auto& c : out) {
+                cutPatch(c, pastSat ? *pastSat : curSat, patch.data());
+                c.p = model->predictPatch(c.feat, patch.data());
+            }
+        } else {
+            for (auto& c : out) c.p = model->predict(c.feat);
+        }
         if (roi.kind == Roi::NONE) lastAll = out;
         if (!keepAll) {
             double pu = hasPUnclean ? pUnclean : 0.0;
