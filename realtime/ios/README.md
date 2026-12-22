@@ -24,7 +24,10 @@ The phone may also ask you to turn on Developer Mode
 
 - Point the phone at the mat (a tripod or something steady: the tracer
   expects a still camera), upright or sideways.
-- The line only joins frames where the ball was actually seen. "Not sure
+- About half a second after the hit, the start of the line fills in back to
+  where the ball was sitting. Frames right after the hit where the ball was
+  too blurred to see are a smooth curve between the two.
+- Apart from that, the line only joins frames where the ball was seen. "Not sure
   (not drawing)" means it is following the ball's likely path but will not
   draw until it sees it again.
 - Red button records. Videos go to Photos, and a copy stays in the app's

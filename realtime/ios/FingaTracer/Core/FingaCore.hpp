@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -110,6 +111,7 @@ public:
     int k, ww, wh, fullW, fullH;
     Grey grey;                   // current working grey (blurred)
     double noise;
+    const BufFrame* buffered(int64_t seq) const;   // nullptr if it's gone
 private:
     double minThresh = 12.0, isolation = 0.06;
     int minArea = 3;
@@ -198,6 +200,9 @@ public:
     int recentMax;
     MotionDetector* look = nullptr;  // buffered-frame search
     State state = State::IDLE;
+    int joinGap = 0;     // >0: join two stretches of a shot at most this many frames apart
+    int shotCount = 0;   // shots started since the last reset
+    std::vector<Segment>& shotSegments() { return segments; }
 private:
     std::vector<std::unique_ptr<Track>> tentative;
     std::unique_ptr<Track> active;
@@ -220,6 +225,33 @@ private:
     int bouncePick(int64_t seq, const Track& a, const std::vector<Candidate>& cands, const std::vector<bool>& used) const;
     bool leftFrame(const Track& t, double fh) const;
     bool looks(Track& t) const;
+    bool joins(const std::vector<Point>& pts) const;
+};
+
+// ---------------------------------------------------------------- clean-up
+// Half a second after a shot is first seen, go back over its start: find
+// where the ball sat (there before the hit, gone after it), when it left, and
+// fill the frames between that spot and the first tracked point.
+// Same as fingatracer_live/cleanup.py; change both together.
+class CleanUp {
+public:
+    CleanUp(MotionDetector& d, ShotTracker& t);
+    void step(int64_t seq);      // once per frame, after the tracker
+    void finish(int64_t seq);    // the video ended: do now what was still to come
+    bool on = true;
+    double k; int wait; double hMax;
+    int thr = 14, minArea = 40; double maxAreaFrac = 0.004;
+    double maxAspect = 1.6, minFill = 0.6, maxSat = 0.29, minCon = 20.0;
+    int minSeen = 3; double minScore = 200.0, sureScore = 900.0, minCos = 0.6, maxStep = 0.18;
+    double pFill = 0.5, fillR = 20.0;
+private:
+    struct Spot { double x, y; int area; double score; int seen; std::vector<int64_t> last; };
+    MotionDetector& det; ShotTracker& trk;
+    int shot = 0; bool busy = false;
+    int64_t first = 0; int stage = 0; Grey after; std::vector<Spot> spots;
+    void compare(int base);
+    bool restSpot(const std::vector<Point>& pts, double& x, double& y, int64_t& last) const;
+    std::vector<Point> fill(const std::vector<Point>& pts);
 };
 
 // ---------------------------------------------------------------- whole pipeline
@@ -229,6 +261,7 @@ public:
     bool loadModel(const std::string& json, std::string* err = nullptr);
     // one camera frame (BGRA: channels = 4, BGR: 3). seq = frame number.
     State process(const uint8_t* px, int stride, int channels, int64_t seq);
+    void finish(int64_t seq) { clean.finish(seq); }   // no more frames are coming
     void clear() { trk.reset(); }
     std::vector<std::vector<TrailPoint>> trail() const { return trk.trail(); }
     std::vector<std::vector<std::vector<TrailPoint>>> allShots() const { return trk.allShots(); }
@@ -243,6 +276,7 @@ private:
     BallModel model;
     MotionDetector det;
     ShotTracker trk;
+    CleanUp clean;
     std::unique_ptr<RestWatch> rest;
     int framesSeen = 0;
 };

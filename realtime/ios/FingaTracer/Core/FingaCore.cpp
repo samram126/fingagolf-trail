@@ -835,6 +835,11 @@ bool MotionDetector::detectPast(int64_t seq, const Roi& roi, std::vector<Candida
     return true;
 }
 
+const BufFrame* MotionDetector::buffered(int64_t seq) const {
+    for (auto& b : buf) if (b.seq == seq) return &b;
+    return nullptr;
+}
+
 Candidate MotionDetector::refine(const Candidate& c) const {
     if (fullGrey.size() < 3) return c;
     int r = (int)std::max(10.0, 0.8 * std::max(c.w, c.h));
@@ -1142,7 +1147,7 @@ ShotTracker::~ShotTracker() {}
 
 void ShotTracker::reset() {
     tentative.clear(); active.reset(); segments.clear(); state = State::IDLE; seeds.clear();
-    hasWait = false; events.clear(); history.clear(); backFloor = INT64_MIN / 2; hasLastEnd = false;
+    hasWait = false; events.clear(); history.clear(); backFloor = INT64_MIN / 2; hasLastEnd = false; shotCount = 0;
 }
 
 void ShotTracker::bounceZone(const Track& a, int64_t seq, Point& L, double& R) const {
@@ -1413,6 +1418,7 @@ void ShotTracker::confirm(int64_t seq, std::unique_ptr<Track> t) {
     if (fresh) {
         if (!segments.empty()) history.push_back(segments);
         segments.clear();
+        shotCount++;
         events.push_back({seq, "ball confirmed"});
     } else events.push_back({seq, "ball found again"});
     backFloor = INT64_MIN / 2;
@@ -1430,9 +1436,42 @@ void ShotTracker::confirm(int64_t seq, std::unique_ptr<Track> t) {
         if (!launch.empty()) events.push_back({seq, "found the way up"});
     }
     if (!launch.empty()) segments.push_back(Segment{launch, "left the picture"});
-    segments.push_back(Segment{pts, ""});
+    if (joins(pts)) {
+        // lost for a moment and found again: one line, not two
+        Segment& prev = segments.back();
+        Point a = prev.points.back(); const Point& b = pts.front();
+        for (int64_t s = a.seq + 1; s < b.seq; s++) {
+            double f = (double)(s - a.seq) / (double)(b.seq - a.seq);
+            Point q{s, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, false};
+            q.area = a.area;
+            prev.points.push_back(q);
+        }
+        prev.points.insert(prev.points.end(), pts.begin(), pts.end());
+        prev.endReason.clear();
+        events.push_back({seq, "joined a gap"});
+    } else segments.push_back(Segment{pts, ""});
     tentative.clear(); seeds.clear();
     state = State::TRACKING; hasWait = false;
+}
+
+// Is this path the same flight as the one just lost? Only a short gap, with
+// both ends well inside the picture, that the ball could cover.
+bool ShotTracker::joins(const std::vector<Point>& pts) const {
+    if (state != State::WAITING || !joinGap || segments.empty() || pts.empty()) return false;
+    const Segment& prev = segments.back();
+    if (prev.endReason != "lost" || prev.points.empty()) return false;
+    const Point& a = prev.points.back(); const Point& b = pts.front();
+    int64_t gap = b.seq - a.seq;
+    if (gap < 1 || gap > joinGap) return false;
+    double e = 0.03 * W;
+    for (const Point* q : {&a, &b})
+        if (std::min(std::min(q->x, W - q->x), std::min(q->y, frameH - q->y)) < e) return false;
+    double sp = 0;
+    auto speed = [&](const Point& u, const Point& v) { sp = std::max(sp, std::hypot(v.x - u.x, v.y - u.y) / std::max<int64_t>(1, v.seq - u.seq)); };
+    size_t n = prev.points.size();
+    if (n >= 2) speed(prev.points[n > 4 ? n - 4 : 0], a);
+    if (pts.size() >= 2) speed(b, pts[std::min<size_t>(3, pts.size() - 1)]);
+    return std::hypot(b.x - a.x, b.y - a.y) <= (2.0 * sp + 0.002 * W) * gap;
 }
 
 std::vector<Point> ShotTracker::lookBack(const std::vector<Point>& pts) {
@@ -1554,10 +1593,202 @@ bool ShotTracker::current(double& x, double& y, bool& measured) const {
     return true;
 }
 
+// ================================================================ clean-up
+static const int CLEAN_BASES[] = {-40, -30, -25, -20, -16, -12, -9, -6, -4, -2};
+
+CleanUp::CleanUp(MotionDetector& d, ShotTracker& t) : det(d), trk(t) {
+    k = trk.fps / 50.0;
+    wait = (int)std::nearbyint(25 * k);
+    hMax = 22 * k;
+}
+
+void CleanUp::step(int64_t seq) {
+    if (!on) return;
+    if (trk.shotCount < shot) { shot = trk.shotCount; busy = false; }   // tracker was reset
+    std::vector<Segment>& segs = trk.shotSegments();
+    if (!busy) {
+        if (trk.shotCount == shot || segs.empty() || segs[0].points.empty()) return;
+        int64_t f = segs[0].points[0].seq;
+        if (seq < f + wait) return;
+        shot = trk.shotCount; busy = true; first = f; stage = 0; after = det.grey; spots.clear();
+    }
+    if (trk.shotCount != shot) { busy = false; return; }                // the next shot has begun
+    const int n = sizeof(CLEAN_BASES) / sizeof(CLEAN_BASES[0]);
+    if (stage < n) { compare((int)std::floor(CLEAN_BASES[stage] * k + 0.5)); stage++; return; }
+    busy = false;
+    std::vector<Point>& pts = segs[0].points;
+    std::vector<Point> add = fill(pts);
+    if (!add.empty()) {
+        pts.insert(pts.begin(), add.begin(), add.end());
+        trk.events.push_back({seq, "cleaned up the start"});
+    }
+}
+
+void CleanUp::finish(int64_t seq) {
+    std::vector<Segment>& segs = trk.shotSegments();
+    if (on && !busy && trk.shotCount > shot && !segs.empty() && !segs[0].points.empty()) {
+        int64_t f = segs[0].points[0].seq;
+        if (seq >= f + wait / 2) { seq = std::max<int64_t>(seq, f + wait); step(seq); }
+    }
+    while (busy) step(seq);
+}
+
+void CleanUp::compare(int base) {
+    int64_t b = first + base;
+    const BufFrame* fb = det.buffered(b); const BufFrame* f2 = det.buffered(b - 2);
+    if (!fb || !f2) return;
+    const Grey& gb = fb->grey; const Grey& g2 = f2->grey;
+    int w = gb.w, h = gb.h;
+    // changed pixels, opened with a 3x3 square (erode = dilate of the inverse)
+    Grey inv(w, h);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* p = gb.row(y); const uint8_t* a = after.row(y); uint8_t* o = inv.row(y);
+        for (int x = 0; x < w; x++) o[x] = ((int)p[x] - (int)a[x] > thr) ? 0 : 255;
+    }
+    Grey m = dilate3(inv);
+    for (auto& v : m.d) v = (uint8_t)(255 - v);
+    m = dilate3(m);
+    std::vector<int> lab;
+    std::vector<CCStat> st = components(m, lab);
+    std::vector<const BufFrame*> later;
+    for (int64_t q = b; q < first + 6; q++) later.push_back(det.buffered(q));
+    for (size_t i = 1; i < st.size(); i++) {
+        const CCStat& c = st[i];
+        int big = std::max(c.width, c.height), small = std::min(c.width, c.height);
+        if (c.area < minArea || c.area > maxAreaFrac * w * h || big > maxAspect * small || c.area < minFill * c.width * c.height) continue;
+        std::vector<std::pair<int, int>> on;
+        for (int y = c.top; y < c.top + c.height; y++) for (int x = c.left; x < c.left + c.width; x++)
+            if (lab[(size_t)y * w + x] == (int)i) on.push_back({x, y});
+        double con = 0, mov = 0, s = 0;
+        for (auto& q : on) {
+            int v = gb.at(q.first, q.second);
+            con += v - (int)after.at(q.first, q.second);
+            mov += std::abs(v - (int)g2.at(q.first, q.second));
+            s += fb->sat.at(q.first, q.second);
+        }
+        con /= on.size(); mov /= on.size(); s /= on.size() * 255.0;
+        if (con < minCon || mov > 0.15 * con || s > maxSat) continue;
+        int64_t last = b;
+        for (size_t j = 0; j < later.size(); j++) {
+            if (!later[j]) continue;
+            double e = 0;
+            for (auto& q : on) e += std::abs((int)later[j]->grey.at(q.first, q.second) - (int)gb.at(q.first, q.second));
+            if (e / on.size() < 0.35 * con) last = b + (int64_t)j;
+        }
+        double asp = (double)big / small;
+        double sc = con * std::sqrt((double)c.area) * (1.0 - s) * std::max(0.0, 1.0 - 1.2 * (asp - 1.0));
+        bool known = false;
+        for (Spot& sp : spots) {
+            if (std::hypot(c.cx - sp.x, c.cy - sp.y) > 6.0) continue;
+            sp.seen++; sp.last.push_back(last);
+            if (sc > sp.score) { sp.x = c.cx; sp.y = c.cy; sp.area = c.area; sp.score = sc; }
+            known = true; break;
+        }
+        if (!known) spots.push_back(Spot{c.cx, c.cy, c.area, sc, 1, {last}});
+    }
+}
+
+bool CleanUp::restSpot(const std::vector<Point>& pts, double& ox, double& oy, int64_t& olast) const {
+    double s = det.scale;
+    double px = (pts[0].x + 0.5) * s - 0.5, py = (pts[0].y + 0.5) * s - 0.5;
+    const Point& e = pts[std::min<size_t>(4, pts.size() - 1)];
+    double dt = (double)std::max<int64_t>(1, e.seq - pts[0].seq);
+    double vx = (e.x - pts[0].x) * s / dt, vy = (e.y - pts[0].y) * s / dt, speed = std::hypot(vx, vy);
+    double big = std::max(det.ww, det.wh), bestScore = 0;
+    bool have = false, bestNear = false;
+    for (const Spot& sp : spots) {
+        std::vector<int64_t> l = sp.last; std::sort(l.begin(), l.end());
+        int64_t last = l[l.size() / 2], gap = first - last;
+        if (sp.seen < minSeen || gap < 0 || gap > hMax || sp.score < minScore) continue;
+        double dx = px - sp.x, dy = py - sp.y, dist = std::hypot(dx, dy);
+        bool near = dist < 0.8 * std::sqrt((double)sp.area);
+        if (!near) {
+            if (dist > maxStep * big * std::max<int64_t>(1, gap) / k) continue;
+            double cs = (dx * vx + dy * vy) / std::max(1e-6, dist * speed);
+            bool sure = sp.score > sureScore;
+            if (cs < minCos && !(sure && sp.seen >= 4)) continue;
+            if (cs >= minCos && !sure && dist < 0.4 * speed * gap) continue;
+        }
+        if (!have || sp.score > bestScore) { have = true; bestScore = sp.score; bestNear = near; ox = sp.x; oy = sp.y; olast = last; }
+    }
+    return have && !bestNear;
+}
+
+std::vector<Point> CleanUp::fill(const std::vector<Point>& pts) {
+    if (pts.size() < 3 || pts[0].seq != first) return {};
+    double rx, ry; int64_t last;
+    if (!restSpot(pts, rx, ry, last) || last >= first) return {};
+    double s = det.scale;
+    rx = (rx + 0.5) / s - 0.5; ry = (ry + 0.5) / s - 0.5;
+    double t0 = (double)last + 0.5 - (double)first;      // it left between two frames
+    size_t nn = std::min<size_t>(5, pts.size());
+    std::vector<double> areas;
+    for (size_t i = 0; i < std::min<size_t>(6, pts.size()); i++) areas.push_back(pts[i].area);
+    double area = median(areas);
+    std::map<int, std::pair<double, double>> found;      // frame -> sighting
+    double c[2][3];                                      // a*f*f + b*f + c, for x and y
+    auto curve = [&]() {
+        struct R { double t, x, y, w; };
+        std::vector<R> r{{t0, rx, ry, 3.0}};
+        for (size_t i = 0; i < nn; i++) r.push_back({(double)(pts[i].seq - first), pts[i].x, pts[i].y, i ? 1.0 : 3.0});
+        for (auto& f : found) r.push_back({(double)f.first, f.second.first, f.second.second, 2.0});
+        double A[3][5] = {{0}};
+        for (auto& q : r) {
+            double v[3] = {q.t * q.t, q.t, 1.0}, w2 = q.w * q.w;
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) A[i][j] += w2 * v[i] * v[j];
+                A[i][3] += w2 * v[i] * q.x; A[i][4] += w2 * v[i] * q.y;
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            int p = i;
+            for (int j = i + 1; j < 3; j++) if (std::fabs(A[j][i]) > std::fabs(A[p][i])) p = j;
+            if (p != i) for (int q = 0; q < 5; q++) std::swap(A[i][q], A[p][q]);
+            for (int j = 0; j < 3; j++) {
+                if (j == i) continue;
+                double f = A[j][i] / A[i][i];
+                for (int q = i; q < 5; q++) A[j][q] -= f * A[i][q];
+            }
+        }
+        for (int i = 0; i < 3; i++) { c[0][i] = A[i][3] / A[i][i]; c[1][i] = A[i][4] / A[i][i]; }
+    };
+    auto at = [&](int a, double f) { return c[a][0] * f * f + c[a][1] * f + c[a][2]; };
+    curve();
+    if (pFill < 1) for (int f = -1; f > (int)(last - first); f--) {
+        double x = at(0, f), y = at(1, f), r = fillR / s, bd = r;
+        std::vector<Candidate> cands;
+        det.detectPast(first + f, Roi::circle(x, y, r), cands);
+        const Candidate* best = nullptr;
+        for (const Candidate& q : cands) {
+            double ratio = q.area / std::max(1.0, area);
+            if (q.p < pFill || shadowy(q) || !(0.125 < ratio && ratio < 8)) continue;
+            double d = std::hypot(q.x - x, q.y - y);
+            if (d < bd) { best = &q; bd = d; }
+        }
+        if (best) { found[f] = {best->x, best->y}; curve(); }
+    }
+    // the curve, shifted to pass exactly through what was seen
+    struct K { double t, x, y; };
+    std::vector<K> kn{{t0, rx - at(0, t0), ry - at(1, t0)}};
+    for (auto& f : found) kn.push_back({(double)f.first, f.second.first - at(0, f.first), f.second.second - at(1, f.first)});
+    kn.push_back({0.0, pts[0].x - at(0, 0), pts[0].y - at(1, 0)});
+    std::vector<Point> out;
+    auto add = [&](int64_t q, double x, double y) { Point p{q, x, y, false}; p.area = area; out.push_back(p); };
+    add(last, rx, ry);
+    for (int f = (int)(last - first) + 1; f < 0; f++) {
+        size_t i = 1;
+        while (i + 1 < kn.size() && kn[i].t < f) i++;
+        double u = (f - kn[i - 1].t) / (kn[i].t - kn[i - 1].t);
+        add(first + f, at(0, f) + kn[i - 1].x + u * (kn[i].x - kn[i - 1].x), at(1, f) + kn[i - 1].y + u * (kn[i].y - kn[i - 1].y));
+    }
+    return out;
+}
+
 // ================================================================ pipeline
-FingaCore::FingaCore(int w, int h, double fps, int workW) : width(w), height(h), det(w, h, workW), trk(fps, w) {
+FingaCore::FingaCore(int w, int h, double fps, int workW) : width(w), height(h), det(w, h, workW), trk(fps, w), clean(det, trk) {
     det.bufMax = (size_t)trk.recentMax + 3;
     trk.look = &det;
+    trk.joinGap = (int)std::nearbyint(0.3 * fps);
 }
 
 bool FingaCore::loadModel(const std::string& json, std::string* err) {
@@ -1605,6 +1836,7 @@ State FingaCore::process(const uint8_t* px, int stride, int ch, int64_t seq) {
     if (framesSeen >= 3 && cands.size() <= 6)
         for (auto& c : cands) c = det.refine(c);
     State st_ = trk.update(seq, cands, height, launches);
+    clean.step(seq);
     PT(3)
     return st_;
 }
@@ -1615,6 +1847,7 @@ bool FingaCore::setParam(const std::string& n, double v) {
     FT_P(trk, pTrack) FT_P(trk, pRelax) FT_P(trk, pBack) FT_P(trk, pKeep) FT_P(trk, slowOk) FT_P(trk, pBounce)
     FT_P(trk, pLaunch) FT_P(trk, pLaunchMean) FT_P(trk, confirmHits) FT_P(trk, minTravel) FT_P(trk, maxCoast)
     FT_P(trk, window) FT_P(trk, pWindow) FT_P(trk, winSlow) FT_P(trk, backMisses) FT_P(trk, slowEnd) FT_P(trk, minStep) FT_P(trk, backDark) FT_P(trk, backPolarSat)
+    FT_P(trk, joinGap) FT_P(clean, on) FT_P(clean, pFill) FT_P(clean, fillR) FT_P(clean, minScore) FT_P(clean, sureScore) FT_P(clean, minCos) FT_P(clean, maxSat) FT_P(clean, minSeen) FT_P(clean, wait)
 #undef FT_P
     return false;
 }

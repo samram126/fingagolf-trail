@@ -35,7 +35,8 @@ On by default, each with a `--no-...` switch: `--buffer-look-back` (keep the
 last 1.5 s of frames and re-search them once the ball is believed),
 `--find-launch` (a shot first seen coming down from above: find the way up),
 `--back-polar` (refuse the ball's shadow when looking back), `--bounce`
-(re-find a bounced ball near where it was last seen). Tested and left off:
+(re-find a bounced ball near where it was last seen), `--clean-up` (half a
+second after the hit, go back and fill in the start of the shot). Tested and left off:
 `--reentry`, `--window`, `--shape-window`, `--hints`, `--strict-slow`,
 `--start-spot`. See `RESULTS.md` for what each did.
 
@@ -75,9 +76,18 @@ queueing up and latency can't grow.
    filter coasts a few frames: the window shows `UNCERTAIN` and a "?" ring at
    the expected spot, and nothing is added to the line. If it doesn't come back
    the segment ends there. A ball that leaves the picture and comes back gets
-   a new segment; the gap is never filled in.
-6. **Draw.** Only measured points are joined, lightly smoothed, redrawn each
-   frame (one polyline call).
+   a new segment; that gap is never filled in.
+6. **Clean up the start.** Right after the hit the ball is a faint streak next
+   to the hand and is often missed live. Half a second later `cleanup.py`
+   compares the frames before the hit with the picture now: the round, still,
+   bright spot that is gone is where the ball sat, and the last frame it was
+   there is the hit. The frames from there to the first tracked point are
+   filled with sightings of the ball where there are any and a smooth curve
+   where there aren't. Nothing is added if no such spot is found or the path
+   doesn't come from it. Also, a ball lost for at most 0.3 s inside the picture
+   and found again is joined into one line.
+7. **Draw.** The points are joined, lightly smoothed, redrawn each frame (one
+   polyline call).
 
 ## Retrain the ball model
 

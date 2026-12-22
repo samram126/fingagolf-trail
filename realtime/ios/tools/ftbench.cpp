@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         tot += ms; mx = std::max(mx, ms); n++;
     }
+    core.finish(seq - 1);
 #ifdef FT_PROFILE
     { extern double prof[4]; } 
 #endif

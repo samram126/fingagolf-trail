@@ -390,6 +390,7 @@ class ShotTracker:
         self.back_misses = 2     # look-back gives up after this many empty frames
         self.use_hints = False   # tell the detector where forming tracks go next
         self.exit_hits = 0       # >0: a forming track that leaves the picture with this many points may be drawn
+        self.join_gap = 0        # >0: join two stretches of a shot at most this many frames apart
         self.launch_window = int(round(1.2 * fps))   # club at address -> strike
         self.launch_r = 0.05 * frame_w
         self.reset()
@@ -405,6 +406,7 @@ class ShotTracker:
         self.first_confirm_seq = None
         self.events = []
         self.history = []        # earlier shots' segments
+        self.shot_count = 0      # shots started since the last reset
         self.recent = deque(maxlen=int(1.5 * self.fps))
         self._back_floor = -10 ** 9  # (seq, all blobs) for look-back
         self.backfill = True     # on confirming, walk the path back through recent frames
@@ -747,6 +749,7 @@ class ShotTracker:
             if self.segments:
                 self.history.append(self.segments)
             self.segments = []
+            self.shot_count += 1
             self.shot_start_seq = t.points[0].seq
             self.first_confirm_seq = seq
             self.events.append((seq, "ball confirmed"))
@@ -783,11 +786,43 @@ class ShotTracker:
             self.events.append((seq, "launched from rest spot"))
         if launch:
             self.segments.append(Segment(launch, "left the picture"))
-        self.segments.append(Segment(pts))
+        if self._joins(pts):
+            # lost for a moment and found again: one line, not two
+            prev = self.segments[-1]
+            a, b = prev.points[-1], pts[0]
+            for s in range(a.seq + 1, b.seq):
+                f = (s - a.seq) / (b.seq - a.seq)
+                prev.points.append(Point(s, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, False, a.area))
+            prev.points += pts
+            prev.end_reason = ""
+            self.events.append((seq, f"joined a gap of {b.seq - a.seq - 1} frames"))
+        else:
+            self.segments.append(Segment(pts))
         self.tentative = []
         self.seeds = []
         self.state = "TRACKING"
         self.wait_since = None
+
+    def _joins(self, pts):
+        """Is this path the same flight as the one just lost? Only a short gap,
+        with both ends well inside the picture, that the ball could cover."""
+        if self.state != "WAITING" or not self.join_gap or not self.segments or not pts:
+            return False
+        prev = self.segments[-1]
+        if prev.end_reason != "lost" or not prev.points:
+            return False
+        a, b = prev.points[-1], pts[0]
+        gap = b.seq - a.seq
+        if not 1 <= gap <= self.join_gap:
+            return False
+        e = 0.03 * self.W
+        if any(min(q.x, self.W - q.x, q.y, self.frame_h - q.y) < e for q in (a, b)):
+            return False
+        sp = 0.0
+        for m in (prev.points[-4:], pts[:4]):
+            if len(m) >= 2:
+                sp = max(sp, math.hypot(m[-1].x - m[0].x, m[-1].y - m[0].y) / max(1, m[-1].seq - m[0].seq))
+        return math.hypot(b.x - a.x, b.y - a.y) <= (2.0 * sp + 0.002 * self.W) * gap
 
     def remember(self, seq, cands):
         """Keep every blob of recent whole-frame scans for the look-back."""

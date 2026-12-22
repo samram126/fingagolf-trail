@@ -4,6 +4,38 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
+## Clean-up pass over the start of each shot (Dec 22)
+
+Of the reference frames still missed, most were right after the hit, where the
+ball is a faint streak beside the hand (often no motion blob at all). Half a
+second after the first tracked point, `cleanup.py` compares the frames before
+the hit with the picture now, finds the round still spot that is gone (the ball
+at rest), takes the last frame it was there as the hit, and fills the frames in
+between. Same 96 shots, held-out networks, C++ core, counting the line as drawn
+(straight between two points of one stretch):
+
+| | Without | With clean-up |
+|---|---|---|
+| Reference frames traced, all | 3713 / 4160 (89.3%) | **3839 (92.3%)** |
+| First 10 frames of each shot | 688 / 960 (72%) | **796 (83%)** |
+| Frames missed before the line starts | 294 | **142** |
+| Line on the ball from the reference's first frame | 26 shots | **52** |
+| ... within 3 frames | 67 | **84** |
+| Wrong inside the reference | 105 | 129 |
+| More than 77 px from every point of the ball's path | 490 | 515 |
+
+- The extra wrong points have two causes: filled frames where the curve is off
+  by more than 77 px (the ball was not seen there, so its timing is a guess), and
+  the rest spot itself, which is further than 77 px from the reference on
+  fast shots because the reference starts one frame after the hit.
+- Checked by eye on 18 shots: where the pass acted, the added start point is on
+  the resting ball in all of them. Same on the 17 of 45 clips without a trail
+  video where it acted. The iPhone clip already started at the hit; unchanged.
+- Curves tried for the fill: straight line, one with the end speed matched, a
+  quadratic (kept), and three with perspective (worse).
+- Short gaps (0.3 s or less, inside the picture) are now joined into one line.
+- C++ and Python give the same trail on 6 clips compared (0.00 px).
+
 ## Picture network, trained on every angle (Dec 22)
 
 The old classifier only got 12 measurements per blob, most of which change with

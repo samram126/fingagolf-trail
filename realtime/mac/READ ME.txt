@@ -16,4 +16,5 @@ choose Open, then Open again. The first start sets things up (about a minute, ne
 internet). macOS will ask to let Terminal use the camera: click OK.
 
 Only points the tracer is sure about are drawn: when the ball is hidden it marks the
-shot as uncertain instead of guessing.
+shot as uncertain instead of guessing. The one exception is the start: half a second
+after the hit the line is filled in back to where the ball was sitting.
