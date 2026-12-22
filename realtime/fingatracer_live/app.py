@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 
+from .cleanup import CleanUp
 from .detector import MotionDetector
 from .render import TrailRenderer
 from .restwatch import RestWatch
@@ -84,14 +85,22 @@ def run(args, on_frame=None):
     det = MotionDetector(W, H, work_w=args.work_width)
     det.max_blobs = args.max_blobs
     trk = ShotTracker(fps, W)
+    clean = None              # the clean-up pass over each shot's start
     if not args.no_model:
         model = load_model(args.model)
         if model is not None:
             det.model = model
             det.p_min = args.p_min
             det.p_unclean = args.p_unclean   # cluttered blobs only if clearly a ball
-            trk.p_track = args.p_track
-            trk.p_relax = args.p_relax
+            trk.p_track, trk.p_relax = 0.9, 0.92
+            if getattr(model, "needs_patches", False):
+                trk.use_net_settings()
+            if args.p_track is not None:
+                trk.p_track = args.p_track
+            if args.p_relax is not None:
+                trk.p_relax = args.p_relax
+            if args.sure_window is not None:
+                trk.sure_window = args.sure_window
             trk.fast_confirm = args.fast_confirm
             trk.slow_ok = args.slow_ok
             trk.use_anchor = args.start_spot
@@ -114,6 +123,9 @@ def run(args, on_frame=None):
                 from collections import deque
                 det.buf = deque(maxlen=trk.recent.maxlen + 3)
                 trk.look = det.detect_past
+                if args.clean_up:
+                    clean = CleanUp(det, trk)
+                    trk.join_gap = int(round(0.3 * fps))
     ren = TrailRenderer(W, H, display_w=args.display_width, color=args.color,
                         thickness=args.thickness, hud=not args.no_hud)
     rec = Recorder(args.record, ren.dw, ren.dh, fps) if args.record else None
@@ -150,6 +162,8 @@ def run(args, on_frame=None):
         if ready and roi is None:
             trk.remember(frame.seq, det.last_all)
         state = trk.update(frame.seq, cands, H, launches)
+        if clean is not None:
+            clean.step(frame.seq)
         t1 = time.perf_counter()
         segs = trk.trail()
         cur = trk.current()
@@ -185,6 +199,8 @@ def run(args, on_frame=None):
             break
         prev2, prev1 = prev1, frame.image
         frame = src.read(timeout=2.0)
+    if clean is not None:
+        clean.finish(last_seq)
     src.stop()
     if rec:
         rec.close()
@@ -243,6 +259,8 @@ def parser():
                    help="Look back by re-searching the last 1.5 s of buffered frames (default on).")
     p.add_argument("--no-buffer-look-back", dest="buffer_look_back", action="store_false",
                    help="Look back only through blobs already found (uses less memory).")
+    p.add_argument("--no-clean-up", dest="clean_up", action="store_false", default=True,
+                   help="Don't go back over each shot to fill in the frames right after the hit.")
     p.add_argument("--back-area", type=float, default=6.0,
                    help="Look-back accepts blobs up to this many times bigger/smaller than the path's typical size.")
     p.add_argument("--back-polar", dest="back_polar", action="store_true", default=True,
@@ -281,9 +299,11 @@ def parser():
                    help="Drop whole-frame candidates the classifier scores below this.")
     p.add_argument("--p-unclean", type=float, default=0.95,
                    help="Keep blobs touching other motion only if scored this high.")
-    p.add_argument("--p-relax", type=float, default=0.92,
+    p.add_argument("--sure-window", type=int, default=None,
+                   help="Confirm on the last N points when the network is sure of them (0 = off).")
+    p.add_argument("--p-relax", type=float, default=None,
                    help="A path scored this high may be drawn near the player.")
-    p.add_argument("--p-track", type=float, default=0.9,
+    p.add_argument("--p-track", type=float, default=None,
                    help="Average classifier score a path needs to be drawn.")
     return p
 

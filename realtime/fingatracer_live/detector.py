@@ -22,6 +22,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .patches import cut, sat_plane, side_for
+
 
 @dataclass
 class Candidate:
@@ -53,6 +55,8 @@ class MotionDetector:
         self.max_blobs = 16      # per-frame cap on blobs given the full appearance check
         self.p_unclean = None    # with a model: keep cluttered blobs scoring this high
         self.cur_bgr = None
+        self.small = None        # current frame at working size, in colour
+        self._sat = None         # its colourfulness, made when first needed
         self.full_w, self.full_h = full_w, full_h
         # whole-number shrink factors only: INTER_AREA is ~15x faster for
         # them (0.15 ms vs 2.7 ms for 2560->1280 vs 2560->960 on one core)
@@ -92,6 +96,7 @@ class MotionDetector:
         self.hist.append(g)
         self.grey = g
         self.cur_bgr = bgr
+        self.small = self._sat = None
         if len(self.hist) > 3:
             self.hist.pop(0)
         if self.buf is not None and seq is not None:
@@ -100,6 +105,7 @@ class MotionDetector:
             small = bgr if self.scale == 1.0 else cv2.resize(
                 bgr, (self.ww, self.wh), interpolation=cv2.INTER_AREA)
             act = self.act_lag[0] if self.act_lag else self.activity
+            self.small = small
             self.buf.append((seq, g, small, act.copy()))
         return len(self.hist) == 3
 
@@ -118,7 +124,9 @@ class MotionDetector:
         if idx < 2:
             return None
         trip = [self.buf[idx - 2], self.buf[idx - 1], self.buf[idx]]
-        saved = (self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all)
+        saved = (self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all,
+                 self.small, self._sat)
+        self.small, self._sat = trip[2][2], None
         self.hist = [q[1] for q in trip]
         self.cur_bgr = trip[2][2]
         self.bgr_k = self.scale
@@ -127,7 +135,8 @@ class MotionDetector:
         try:
             out, _ = self.detect(roi=roi, suppress_bodies=False)
         finally:
-            self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all = saved
+            (self.hist, self.cur_bgr, self.bgr_k, self.act_lag, self.keep_all,
+             self.small, self._sat) = saved
         return out
 
     def _motion(self, x0, y0, x1, y1):
@@ -291,7 +300,11 @@ class MotionDetector:
             cand.hint = bool(near[i])
             out.append(cand)
         if self.model is not None and out:
-            p = self.model.predict(np.stack([c.feat for c in out]))
+            X = np.stack([c.feat for c in out])
+            if getattr(self.model, "needs_patches", False):
+                p = self.model.predict(X, self._patches(out))
+            else:
+                p = self.model.predict(X)
             for c, pi in zip(out, p):
                 c.p = float(pi)
             if roi is None:
@@ -303,6 +316,18 @@ class MotionDetector:
                            or (c.hint and c.p >= self.p_hint))
                        and (c.clean or c.p >= pu or c.hint or self._in_zones(c, zones))]
         return out, thr
+
+    def _patches(self, cands):
+        """The picture around each blob, now and in the two frames before."""
+        s = self.scale
+        if self.small is None:
+            self.small = self.cur_bgr if s == 1.0 else cv2.resize(
+                self.cur_bgr, (self.ww, self.wh), interpolation=cv2.INTER_AREA)
+        if self._sat is None:
+            self._sat = sat_plane(self.small)
+        planes = [self.hist[2], self.hist[1], self.hist[0], self._sat]
+        return np.stack([cut(planes, (c.x + 0.5) * s - 0.5, (c.y + 0.5) * s - 0.5,
+                             side_for(c.w * s, c.h * s)) for c in cands])
 
     @staticmethod
     def _in_zones(c, zones):

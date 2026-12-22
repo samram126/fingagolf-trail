@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -49,9 +50,17 @@ class BallModel {
 public:
     bool load(const std::string& json, std::string* err = nullptr);
     double predict(const float* f) const;
-    bool ok() const { return !trees.empty(); }
-    int nTrees() const { return (int)trees.size(); }
+    // patch network (net.py): 12 features + 4 x 32 x 32 picture around the blob
+    double predictPatch(const float* f, const uint8_t* patch) const;
+    bool isNet() const { return net; }
+    bool ok() const { return net || !trees.empty(); }
+    int nTrees() const { return net ? 1 : (int)trees.size(); }
+    static const int PS = 32;
 private:
+    bool net = false;
+    struct Conv { int in = 0, out = 0; std::vector<float> w, b; };   // w: y,x,in,out
+    struct Dense { int in = 0, out = 0; std::vector<float> w, b; };  // w: out,in
+    Conv conv[3]; Dense fc[2]; std::vector<int> netFeats;
     struct Tree {
         std::vector<int> feature, left, right;
         std::vector<double> threshold, value;
@@ -102,6 +111,7 @@ public:
     int k, ww, wh, fullW, fullH;
     Grey grey;                   // current working grey (blurred)
     double noise;
+    const BufFrame* buffered(int64_t seq) const;   // nullptr if it's gone
 private:
     double minThresh = 12.0, isolation = 0.06;
     int minArea = 3;
@@ -112,6 +122,8 @@ private:
     // current frame, for colour
     const uint8_t* curPx = nullptr; int curStride = 0, curCh = 4;
     const Grey* pastSat = nullptr;  // set while searching a buffered frame
+    Grey curSat; bool curSatOk = false;  // colourfulness of the current frame
+    void cutPatch(const Candidate& c, const Grey& sat, uint8_t* out) const;
     int actS = 8;
     FloatImg activity;
     double actAlpha = 0.06;
@@ -176,6 +188,7 @@ public:
     int confirmHits; double minTravel, maxStep, minStep; int maxCoast, reentry;
     double qAcc = 0.6; int maxTentative = 80;
     bool useModel = true; double pTrack = 0.9, pRelax = 0.92, slowEnd = 0.0025, pBack = 0.3, pKeep = 0.2, slowOk = 0.5;
+    int window = 0; double pWindow = 0.95, winSlow = 1.0;   // confirm on the last points only (see looksLikeBall)
     bool edgeExit = true; int jumpGapCap = 3;
     bool bounce = true; double pBounce = 0.9;
     bool findLaunch = true; double pLaunch = 0.5, pLaunchMean = 0.7; int launchMin = 5; double launchHalf = 0.3;
@@ -187,6 +200,9 @@ public:
     int recentMax;
     MotionDetector* look = nullptr;  // buffered-frame search
     State state = State::IDLE;
+    int joinGap = 0;     // >0: join two stretches of a shot at most this many frames apart
+    int shotCount = 0;   // shots started since the last reset
+    std::vector<Segment>& shotSegments() { return segments; }
 private:
     std::vector<std::unique_ptr<Track>> tentative;
     std::unique_ptr<Track> active;
@@ -209,6 +225,33 @@ private:
     int bouncePick(int64_t seq, const Track& a, const std::vector<Candidate>& cands, const std::vector<bool>& used) const;
     bool leftFrame(const Track& t, double fh) const;
     bool looks(Track& t) const;
+    bool joins(const std::vector<Point>& pts) const;
+};
+
+// ---------------------------------------------------------------- clean-up
+// Half a second after a shot is first seen, go back over its start: find
+// where the ball sat (there before the hit, gone after it), when it left, and
+// fill the frames between that spot and the first tracked point.
+// Same as fingatracer_live/cleanup.py; change both together.
+class CleanUp {
+public:
+    CleanUp(MotionDetector& d, ShotTracker& t);
+    void step(int64_t seq);      // once per frame, after the tracker
+    void finish(int64_t seq);    // the video ended: do now what was still to come
+    bool on = true;
+    double k; int wait; double hMax;
+    int thr = 14, minArea = 40; double maxAreaFrac = 0.004;
+    double maxAspect = 1.6, minFill = 0.6, maxSat = 0.29, minCon = 20.0;
+    int minSeen = 3; double minScore = 200.0, sureScore = 900.0, minCos = 0.6, maxStep = 0.18;
+    double pFill = 0.5, fillR = 20.0;
+private:
+    struct Spot { double x, y; int area; double score; int seen; std::vector<int64_t> last; };
+    MotionDetector& det; ShotTracker& trk;
+    int shot = 0; bool busy = false;
+    int64_t first = 0; int stage = 0; Grey after; std::vector<Spot> spots;
+    void compare(int base);
+    bool restSpot(const std::vector<Point>& pts, double& x, double& y, int64_t& last) const;
+    std::vector<Point> fill(const std::vector<Point>& pts);
 };
 
 // ---------------------------------------------------------------- whole pipeline
@@ -218,6 +261,7 @@ public:
     bool loadModel(const std::string& json, std::string* err = nullptr);
     // one camera frame (BGRA: channels = 4, BGR: 3). seq = frame number.
     State process(const uint8_t* px, int stride, int channels, int64_t seq);
+    void finish(int64_t seq) { clean.finish(seq); }   // no more frames are coming
     void clear() { trk.reset(); }
     std::vector<std::vector<TrailPoint>> trail() const { return trk.trail(); }
     std::vector<std::vector<std::vector<TrailPoint>>> allShots() const { return trk.allShots(); }
@@ -225,11 +269,14 @@ public:
     State state() const { return trk.state; }
     const std::vector<std::pair<int64_t, std::string>>& events() const { return trk.events; }
     int modelTrees() const { return model.nTrees(); }
+    bool modelIsNet() const { return model.isNet(); }
+    bool setParam(const std::string& name, double v);   // for tools/ftbench tuning runs
     int width, height;
 private:
     BallModel model;
     MotionDetector det;
     ShotTracker trk;
+    CleanUp clean;
     std::unique_ptr<RestWatch> rest;
     int framesSeen = 0;
 };

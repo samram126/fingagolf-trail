@@ -4,6 +4,70 @@ Measured on 2026-12-18 in a cloud container: 4 CPU cores, **no GPU**, Python
 3.13, OpenCV 4 (CPU). Clips are your raw 2560×1440, 50 fps recordings.
 Nothing here is estimated; every number comes from `fingatracer_live.bench`.
 
+## Clean-up pass over the start of each shot (Dec 22)
+
+Of the reference frames still missed, most were right after the hit, where the
+ball is a faint streak beside the hand (often no motion blob at all). Half a
+second after the first tracked point, `cleanup.py` compares the frames before
+the hit with the picture now, finds the round still spot that is gone (the ball
+at rest), takes the last frame it was there as the hit, and fills the frames in
+between. Same 96 shots, held-out networks, C++ core, counting the line as drawn
+(straight between two points of one stretch):
+
+| | Without | With clean-up |
+|---|---|---|
+| Reference frames traced, all | 3713 / 4160 (89.3%) | **3839 (92.3%)** |
+| First 10 frames of each shot | 688 / 960 (72%) | **796 (83%)** |
+| Frames missed before the line starts | 294 | **142** |
+| Line on the ball from the reference's first frame | 26 shots | **52** |
+| ... within 3 frames | 67 | **84** |
+| Wrong inside the reference | 105 | 129 |
+| More than 77 px from every point of the ball's path | 490 | 515 |
+
+- The extra wrong points have two causes: filled frames where the curve is off
+  by more than 77 px (the ball was not seen there, so its timing is a guess), and
+  the rest spot itself, which is further than 77 px from the reference on
+  fast shots because the reference starts one frame after the hit.
+- Checked by eye on 18 shots: where the pass acted, the added start point is on
+  the resting ball in all of them. Same on the 17 of 45 clips without a trail
+  video where it acted. The iPhone clip already started at the hit; unchanged.
+- Curves tried for the fill: straight line, one with the end speed matched, a
+  quadratic (kept), and three with perspective (worse).
+- Short gaps (0.3 s or less, inside the picture) are now joined into one line.
+- C++ and Python give the same trail on 6 clips compared (0.00 px).
+
+## Picture network, trained on every angle (Dec 22)
+
+The old classifier only got 12 measurements per blob, most of which change with
+the camera position. It is replaced by a small network that looks at the blob's
+picture over three frames. Trained on 96 labelled shots plus 41 clips that never
+had a trail video (Sept 17 and 20, Oct 23, Nov 25; paths found by the first round's
+network and checked by eye) and the iPhone clip filmed low behind the ball.
+
+96 labelled shots, C++ core. Rows marked held-out: each shot is scored by a
+model that never saw it (5 folds).
+
+| | Flight traced | Roll traced | Wrong inside the reference | Wrong, all | Never traced | Starts within 10 frames |
+|---|---|---|---|---|---|---|
+| Tree model, same 5 folds (held-out) | 2482 / 3341 (74%) | 621 / 819 (76%) | 105 | 457 / 5237 | 11 | 76 / 96 |
+| Shipped Dec 21 model (had trained on 55 of these) | 2629 (79%) | 699 (85%) | 132 | 601 / 5672 | 5 | 82 / 96 |
+| **Picture network + new confirm rule (held-out)** | **2849 (85%)** | **731 (89%)** | **86** | 471 / 5891 | **2** | **89 / 96** |
+
+- Most of "Wrong, all" is the real ball rolling on after the reference ends
+  (checked by eye on 13 clips with the most of them). Real mistakes seen there: a
+  ceiling light while the camera was being moved (415), the ball in a hand being
+  picked up and a table edge after the shot (427, 307).
+- **Confirm rule.** The network often saw the ball for 20 frames while the path
+  was rejected for one early miss or a bounce. A path may now also pass on its
+  last 6 points if the network is sure of them (`sure_window`).
+- **iPhone clip low behind the ball**, never trained on: all 10 fold networks
+  trace it from frame 252-255, the hit. Cut off at the top of the flight it
+  is already confirmed by 5 of the 10 (the Dec 21 model: not yet).
+- Speed (Python, 4 cores, 1440x2560): 36 fps, p95 48 ms (tree model: 47 fps, 36 ms).
+  iPhone-size 720x1280: 65 fps. C++ core, one thread: 33 ms and 20 ms per frame.
+- C++ and Python give the same trail on all 8 clips compared.
+- Still missed: 432 and 306 when held out, and the first few frames off the club.
+
 ## 30 more shots from September (Dec 19): kept the 55-shot model
 
 30 more shots with finished trail videos were found: Sept 20 (231–247, 12

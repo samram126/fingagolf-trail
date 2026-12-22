@@ -357,6 +357,12 @@ class ShotTracker:
         self.slow_ok = 0.5       # <1: a sure-ball path may move this much slower
         self.fast_confirm = False  # with a classifier, confirm after confirm_hits
         self.use_anchor = False  # tie tracks to rest-spot launch events
+        # with the patch network: a path that fails as a whole may still pass
+        # on its last this-many points if the network is sure of every one of
+        # them (an early miss or a bounce no longer blocks it). 0 = off.
+        self.sure_window = 0
+        self.p_window = 0.95     # how sure (average over the window)
+        self.win_slow = 1.0      # speed limits are multiplied by this there
         self.window = 0          # >0: confirm on the latest this-many points
         self.edge_exit = True    # a ball last seen at the edge heading out has left
         self.jump_gap_cap = 3    # a re-found ball may be at most this many frames' moves away
@@ -384,6 +390,7 @@ class ShotTracker:
         self.back_misses = 2     # look-back gives up after this many empty frames
         self.use_hints = False   # tell the detector where forming tracks go next
         self.exit_hits = 0       # >0: a forming track that leaves the picture with this many points may be drawn
+        self.join_gap = 0        # >0: join two stretches of a shot at most this many frames apart
         self.launch_window = int(round(1.2 * fps))   # club at address -> strike
         self.launch_r = 0.05 * frame_w
         self.reset()
@@ -399,6 +406,7 @@ class ShotTracker:
         self.first_confirm_seq = None
         self.events = []
         self.history = []        # earlier shots' segments
+        self.shot_count = 0      # shots started since the last reset
         self.recent = deque(maxlen=int(1.5 * self.fps))
         self._back_floor = -10 ** 9  # (seq, all blobs) for look-back
         self.backfill = True     # on confirming, walk the path back through recent frames
@@ -521,6 +529,27 @@ class ShotTracker:
                 return L
         return None
 
+    def use_net_settings(self):
+        """Thresholds for the patch network (net.py). It is right far more
+        often than the old classifier, so it needs less proof from the path."""
+        self.p_track, self.p_relax = 0.75, 0.85
+        self.sure_window, self.p_window, self.win_slow = 6, 0.95, 0.4
+
+    def _looks(self, t):
+        kw = dict(p_track=self.p_track, p_relax=self.p_relax,
+                  shape_window=self.shape_window, strict_slow=self.strict_slow)
+        if t.looks_like_ball(self.min_travel, self.min_step, slow_ok=self.slow_ok,
+                             window=self.window, **kw):
+            return True
+        n = self.sure_window
+        if not n or self.p_track is None:
+            return False
+        m = t.measured()[-n:]
+        if len(m) < n or sum(q.p for q in m) / n < self.p_window:
+            return False
+        return t.looks_like_ball(self.min_travel, self.min_step,
+                                 slow_ok=self.slow_ok * self.win_slow, window=n, **kw)
+
     def update(self, seq, cands, frame_h, launches=()):
         self.frame_h = frame_h
         if self.state == "DONE" and cands:
@@ -638,11 +667,7 @@ class ShotTracker:
                 # judge it now that it's complete, and draw it if it's a ball.
                 ok = [t for t in exited
                       if sum(1 for q in t.points if q.measured) >= self.exit_hits
-                      and t.looks_like_ball(self.min_travel, self.min_step,
-                                            p_track=self.p_track, p_relax=self.p_relax,
-                                            slow_ok=self.slow_ok, window=self.window,
-                                            shape_window=self.shape_window,
-                                            strict_slow=self.strict_slow)]
+                      and self._looks(t)]
                 if ok:
                     t = max(ok, key=lambda t: t.hits)
                     # drop the coasted exit frame(s) before confirming
@@ -666,13 +691,7 @@ class ShotTracker:
                 return self.confirm_hits + 2          # no launch seen: be strict
             ready = [t for t in self.tentative
                      if t.hits >= needed(t) and t.misses == 0
-                     and t.looks_like_ball(self.min_travel, self.min_step,
-                                           p_track=self.p_track,
-                                           p_relax=self.p_relax,
-                                           slow_ok=self.slow_ok,
-                                           window=self.window,
-                                           shape_window=self.shape_window,
-                                           strict_slow=self.strict_slow)]
+                     and self._looks(t)]
             if ready and self.state == "WAITING" and self.last_end and self.last_end[1] is not None:
                 why, lp, _ = self.last_end
                 def plausible(t):
@@ -730,6 +749,7 @@ class ShotTracker:
             if self.segments:
                 self.history.append(self.segments)
             self.segments = []
+            self.shot_count += 1
             self.shot_start_seq = t.points[0].seq
             self.first_confirm_seq = seq
             self.events.append((seq, "ball confirmed"))
@@ -766,11 +786,43 @@ class ShotTracker:
             self.events.append((seq, "launched from rest spot"))
         if launch:
             self.segments.append(Segment(launch, "left the picture"))
-        self.segments.append(Segment(pts))
+        if self._joins(pts):
+            # lost for a moment and found again: one line, not two
+            prev = self.segments[-1]
+            a, b = prev.points[-1], pts[0]
+            for s in range(a.seq + 1, b.seq):
+                f = (s - a.seq) / (b.seq - a.seq)
+                prev.points.append(Point(s, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, False, a.area))
+            prev.points += pts
+            prev.end_reason = ""
+            self.events.append((seq, f"joined a gap of {b.seq - a.seq - 1} frames"))
+        else:
+            self.segments.append(Segment(pts))
         self.tentative = []
         self.seeds = []
         self.state = "TRACKING"
         self.wait_since = None
+
+    def _joins(self, pts):
+        """Is this path the same flight as the one just lost? Only a short gap,
+        with both ends well inside the picture, that the ball could cover."""
+        if self.state != "WAITING" or not self.join_gap or not self.segments or not pts:
+            return False
+        prev = self.segments[-1]
+        if prev.end_reason != "lost" or not prev.points:
+            return False
+        a, b = prev.points[-1], pts[0]
+        gap = b.seq - a.seq
+        if not 1 <= gap <= self.join_gap:
+            return False
+        e = 0.03 * self.W
+        if any(min(q.x, self.W - q.x, q.y, self.frame_h - q.y) < e for q in (a, b)):
+            return False
+        sp = 0.0
+        for m in (prev.points[-4:], pts[:4]):
+            if len(m) >= 2:
+                sp = max(sp, math.hypot(m[-1].x - m[0].x, m[-1].y - m[0].y) / max(1, m[-1].seq - m[0].seq))
+        return math.hypot(b.x - a.x, b.y - a.y) <= (2.0 * sp + 0.002 * self.W) * gap
 
     def remember(self, seq, cands):
         """Keep every blob of recent whole-frame scans for the look-back."""

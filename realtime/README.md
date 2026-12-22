@@ -35,7 +35,8 @@ On by default, each with a `--no-...` switch: `--buffer-look-back` (keep the
 last 1.5 s of frames and re-search them once the ball is believed),
 `--find-launch` (a shot first seen coming down from above: find the way up),
 `--back-polar` (refuse the ball's shadow when looking back), `--bounce`
-(re-find a bounced ball near where it was last seen). Tested and left off:
+(re-find a bounced ball near where it was last seen), `--clean-up` (half a
+second after the hit, go back and fill in the start of the shot). Tested and left off:
 `--reentry`, `--window`, `--shape-window`, `--hints`, `--strict-slow`,
 `--start-spot`. See `RESULTS.md` for what each did.
 
@@ -51,13 +52,13 @@ queueing up and latency can't grow.
    now, the picture changed the same way against both; where it was, the
    change has the opposite sign, so blurred ghosts drop out. No future frames,
    no whole-clip background.
-2. **Score each blob with the trained ball model.** Every motion blob gets 12
-   cheap measurements (size, shape, contrast against the noise, brighter or
-   darker than what it covers, brightness, colour, clutter around it, recent
-   motion there, height in frame). A small gradient-boosted tree model
-   (`ball_model.json`, trained on 19 of your clips, run in plain NumPy in
-   under 1 ms) turns them into a ball probability. Blobs it scores below 0.5
-   are ignored; blobs touching other motion are kept only above 0.95.
+2. **Score each blob with the trained ball network.** A small neural network
+   (`ball_model.json`, run in plain NumPy or C++, a few ms per frame) looks at
+   the picture around each motion blob in this frame and the two before it, plus
+   nine measurements that don't depend on where the camera is. It was trained
+   on tilted, mirrored, zoomed and re-lit copies of 145 clip sets, so it knows the
+   ball itself and not one camera position. Blobs it scores below 0.5 are
+   ignored; blobs touching other motion are kept only above 0.95.
 3. **Reject the player.** A slowly-fading map of where things have been moving
    marks the player's zone. A ball is only believed once it is seen clear of
    that zone, isolated, moving a good part of its own size per frame, and
@@ -68,32 +69,43 @@ queueing up and latency can't grow.
    searches only a window around that prediction (sized from the filter's own
    uncertainty), and corrects with what it measures. A path becomes the ball
    after 7 agreeing frames at ≥40 fps (6 at 30 fps) whose average ball score
-   is at least 0.9 and which pass the motion rules; its earlier points are
-   drawn at that moment. `--fast-confirm` confirms 2 frames sooner at the
+   is at least 0.75 and which pass the motion rules, or whose last 6 points it is
+   sure of (0.95); its earlier points are drawn at that moment. `--fast-confirm` confirms 2 frames sooner at the
    cost of a few more wrong lines.
 5. **Uncertain is not drawn.** If the ball isn't found where predicted the
    filter coasts a few frames: the window shows `UNCERTAIN` and a "?" ring at
    the expected spot, and nothing is added to the line. If it doesn't come back
    the segment ends there. A ball that leaves the picture and comes back gets
-   a new segment; the gap is never filled in.
-6. **Draw.** Only measured points are joined, lightly smoothed, redrawn each
-   frame (one polyline call).
+   a new segment; that gap is never filled in.
+6. **Clean up the start.** Right after the hit the ball is a faint streak next
+   to the hand and is often missed live. Half a second later `cleanup.py`
+   compares the frames before the hit with the picture now: the round, still,
+   bright spot that is gone is where the ball sat, and the last frame it was
+   there is the hit. The frames from there to the first tracked point are
+   filled with sightings of the ball where there are any and a smooth curve
+   where there aren't. Nothing is added if no such spot is found or the path
+   doesn't come from it. Also, a ball lost for at most 0.3 s inside the picture
+   and found again is joined into one line.
+7. **Draw.** The points are joined, lightly smoothed, redrawn each frame (one
+   polyline call).
 
 ## Retrain the ball model
 
 ```bash
 # reference paths from approved offline trail videos
 python3 tools/gt_from_trail.py raw.mp4 raw_trail.mp4 --out gt/NNN.json
-# blobs + ball/not-ball labels per clip, then train (prints held-out scores)
-python3 tools/build_dataset.py raw.mp4 gt/NNN.json ds/NNN.npz [lo:hi]
-python3 tools/train_model.py ds/*.npz --out fingatracer_live/ball_model.json
+# picture patches + ball/not-ball labels per clip, then train
+python3 tools/build_patches.py raw.mp4 gt/NNN.json ds/NNN.npz [lo:hi]
+python3 tools/train_net.py ds/*.npz --out fingatracer_live/ball_model.json
+# held-out scores: 5 networks, each blind to a fifth of the clips
+python3 tools/train_net.py ds/*.npz --folds 5 --fold 0 --fold-dir nets/
 ```
 
-`lo:hi` labels only that frame window (for long recordings). The shipped
-model is trained on 55 shots (19 December + 36 October). `tools/suite3.sh`
-and `tools/grp.py` run and total a whole test set.
+`lo:hi` labels only that frame window; stop it at the end of the reference, or
+the ball still rolling after it is taught as "not ball". The older tree model
+(`build_dataset.py`, `train_model.py`) still loads and keeps its own thresholds.
 
-`sklearn` is only needed for training; the tracer itself needs only OpenCV
+PyTorch (or `sklearn` for the tree model) is only needed for training; the tracer itself needs only OpenCV
 and NumPy.
 
 ## Measure it
